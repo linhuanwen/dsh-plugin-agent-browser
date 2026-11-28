@@ -58,13 +58,14 @@
 | [cases/shots/](cases/shots/) | 案例截图原图 |
 | [cases/outputs/](cases/outputs/) | 案例执行产物：R4/R8/S1–S6 的记录、素材与报告 |
 
-## research/ —— 外部调研
+## research/ —— 调研与探针
 
 | 文件 | 讲什么 |
 | --- | --- |
+| [2026-11-28-cookie-download-probe.md](research/2026-11-28-cookie-download-probe.md) | 带 Cookie 下载通道探针：同源登录态可读、eval 上限 30,000 字符、跨源需 CORS、CSP 可封路、宿主无 `session.fetch` 暴露；判定 GO（带约束）/ NO-GO（宿主原生） |
 | [2026-11-24-browser-automation-competitive-report.md](research/2026-11-24-browser-automation-competitive-report.md) | 5 个同类项目（BrowserSkill / browserpaw / browser-mcp / browser-automation / dsh-browser-cdp）的横评，与我们护城河和短板的对照，P0–P2 建议与两周清单 |
 
-## tickets/ —— 62 张工单
+## tickets/ —— 63 张工单
 
 按时间编号，每张记录一个失败模式、根因与验收证据（`034-screenshot-large-capture-hang.md` 是截图大载荷修复，`037`–`039` 是「首次写动作确认」的实现拆分：host 判定/门 → 面板确认条 → 配置与夹具，`040`–`043` 是「阶段 A 边界收口」：白屏根因 → JS 弹窗 → 写动作三态 → F7/F8 真机验收；`044` 是「阶段 B1 第一个能力」：`browser_wait` 等待条件——纯读、零审批、`needs_human`/`taken_over` 下可用；`045` 是「阶段 B2 观察增强」：快照 `loc="css:…"` 稳定定位符，ref 换新后仍可寻址，`bad_loc`/`stale_loc` 分型；`046` 是「阶段 B2 观察增强」：快照被预算截断时返回 `cursor`，带 `cursor` 再调用续读下一段，页面变化返回 `stale_cursor`；`047` 是「阶段 B1 操作补全」：`browser_upload` 把工作区文件合成 `File` 放进 `<input type=file>`——首个不可逆写动作，接 `upload` 审批类与 `upload_rejected`（19 码）；`048` 是「阶段 B1 操作补全」：`browser_scroll` 支持按 `ref`/`loc`/`selector` 把元素滚进视口，回执带元素 `rect` 与 `visible`/`fullyVisible`；`049` 是「阶段 B2 观察增强」：快照末尾附页面 console 尾巴；`050` 是「阶段 B3 面板能力」：面板标签页 `browser_tabs` 与 `browser_open.newTab`，多标签共享登录态、切换保状态；`051` 是「阶段 B2 观察增强」：快照末尾附页面 network 失败尾巴；`052` 是「阶段 B4 操作补全」：`browser_drag` 页面侧合成 pointer/mouse 事件序列拖拽，新增第六类写动作 `drag`；`053` 是「阶段 B4 人机协作」：`browser_pick` 请人点选元素拿到 `loc`/`info`/`rect`/`point`，点选不触发页面、纯读零审批、人工相位 `taken_over` 拒绝；`054` 是「阶段 B4 人机协作」：`browser_pick {mode:"box"}` 框选一片区域，返回框内元素列表（`loc`/`info`/`rect`/`point`）与 `limit`/`truncated`；`055` 是「阶段 B2 可核对」：`feedback` 配置组把每个动作的落点痕迹画在页面里（点击涟漪、悬停光标、滚动/输入高亮、拖拽连线），纯覆盖层不派发事件；`056` 是「阶段 B2 可核对」：`browser_timeline` 回读宿主进程内最近 200 条动作记录（成败/`effect`/错误码/参数摘要/截图文件路径），面板底部也有「动作 N 条」条）。
 
