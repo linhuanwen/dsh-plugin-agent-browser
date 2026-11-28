@@ -19,9 +19,45 @@
  * the DSH connection fence), never from a file or a hard-coded constant.
  */
 import { createServer } from 'node:http'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { AgentBrowserError, fromPanelMessage, isAgentBrowserError } from './errors.js'
 import { DEFAULT_APPROVAL_TIMEOUT_MS, parseDecision } from './approvals.js'
+
+/**
+ * Tab routing scope (TICKET-064).
+ *
+ * A page tool call names a tab in its own `tab` parameter, but the tool
+ * factories build their command payloads deep inside `execute()`. Rather than
+ * threading the id through every factory, the tools layer runs `execute` inside
+ * this scope and every `request()` that happens during it stamps the id onto the
+ * command. The panel then routes the command to that tab's webview.
+ */
+const tabScope = new AsyncLocalStorage()
+
+/**
+ * Run `fn` so bridge requests made inside it carry `tab`.
+ *
+ * @template T
+ * @param {string} tab
+ * @param {() => T} fn
+ * @returns {T}
+ */
+export function withTab(tab, fn) {
+  return tabScope.run({ tab }, fn)
+}
+
+/**
+ * The tab id of the current `withTab` scope, or '' outside one.
+ *
+ * The tools layer wraps the bridge so a command built deep inside a tool still
+ * carries the tab the caller named (TICKET-064).
+ * @returns {string} tab id, or ''.
+ */
+export function currentTab() {
+  const tab = tabScope.getStore()?.tab
+  return typeof tab === 'string' ? tab : ''
+}
 
 /** Default port: 0 asks the OS for a free one, so two instances never collide. */
 export const BRIDGE_PORT = 0
@@ -597,6 +633,13 @@ export class Bridge {
    */
   async request(sessionId, type, params = {}, timeoutMs = this.#timeoutMs, options = {}) {
     if (this.#closed) throw new AgentBrowserError('bridge_closed', 'the browser panel bridge is shut down')
+    // TICKET-064: a `tab` scope set by the tools layer routes this command to
+    // that tab instead of the one on screen. An explicit params.tab wins.
+    const scopedTab = tabScope.getStore()?.tab
+    if (typeof scopedTab === 'string' && scopedTab !== ''
+      && (params === null || typeof params !== 'object' || params.tab === undefined)) {
+      params = { ...(params ?? {}), tab: scopedTab }
+    }
     const signal = options.signal
     // An already-aborted call must not reach the page at all: the queue is where
     // "a click the model no longer wants" would otherwise wait for its turn.

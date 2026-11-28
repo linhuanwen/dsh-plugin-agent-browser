@@ -21,7 +21,7 @@ import {
   SUBMIT_KEYS,
   summarize,
 } from './approvals.js'
-import { short } from './bridge.js'
+import { currentTab, short, withTab } from './bridge.js'
 import { readField } from './config.js'
 import { assertDownloadable, DownloadError, downloadTo } from './downloads.js'
 import { AgentBrowserError, isAgentBrowserError } from './errors.js'
@@ -4631,7 +4631,31 @@ export function createGate(bridge, policy = {}) {
  * @returns {Array<object>} the tool definitions.
  */
 export function createTools(ctx, bridge, sites, policy = {}) {
-  const gate = createGate(bridge, policy)
+  // TICKET-064: commands a page tool builds deep inside `execute()` still have to
+  // land on the tab the caller named. The tool wrapper below opens a `withTab`
+  // scope; this proxy stamps the scoped id onto whatever the tool asks the
+  // bridge to send (including the approval `inspect`), so no factory has to know
+  // about tabs at all.
+  const tabAware = (bridge === null || typeof bridge !== 'object')
+    ? bridge
+    : new Proxy(bridge, {
+        get(target, prop, receiver) {
+          if (prop === 'request') {
+            return (sessionId, type, params, timeoutMs, options) => {
+              const tab = currentTab()
+              const payload = tab !== '' && (params === null || typeof params !== 'object' || params.tab === undefined)
+                ? { ...(params ?? {}), tab }
+                : params
+              return target.request(sessionId, type, payload, timeoutMs, options)
+            }
+          }
+          const value = Reflect.get(target, prop, receiver)
+          // Methods must run against the real bridge: `Request` keeps its state in
+          // private fields, so a detached copy would throw.
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+  const gate = createGate(tabAware, policy)
   // TICKET-056: the recorder is created with the tools so a single call can see
   // every action (they share this array), and `apply.js` can hand the same object
   // to the bridge for the panel strip.
@@ -4691,12 +4715,50 @@ export function createTools(ctx, bridge, sites, policy = {}) {
   // `exec.signal` is per call and the gate is shared, so the signal is carried in
   // async context instead of every tool parameter list. One wrapper here covers
   // all nineteen tools, which is also why no call site can forget it.
+  //
+  // TICKET-064: the same wrapper gives every page tool an optional `tab` id
+  // (from browser_tabs list) and runs the call inside that tab's scope, so the
+  // command lands on that tab's webview and the tab on screen does not change.
+  // Snapshot/read are pure reads, so different tabs may run them at the same
+  // time; everything else keeps the serialized write behaviour.
+  const pageTools = new Set([
+    'browser_snapshot', 'browser_read', 'browser_pick', 'browser_wait',
+    'browser_click', 'browser_drag', 'browser_fill', 'browser_scroll',
+    'browser_hover', 'browser_zoom', 'browser_screenshot', 'browser_type',
+    'browser_press', 'browser_upload', 'browser_eval',
+  ])
+  const parallelReads = new Set(['browser_snapshot', 'browser_read'])
   const wrapped = tools.map((tool) => {
     const execute = tool.execute
     if (typeof execute !== 'function') return tool
+    if (pageTools.has(tool.name) === false) {
+      return {
+        ...tool,
+        execute: (args, exec) => execSignals.run({ signal: exec?.signal }, () => execute(args, exec)),
+      }
+    }
+    const parameters = tool.parameters !== null && typeof tool.parameters === 'object'
+      ? {
+          ...tool.parameters,
+          properties: {
+            ...(tool.parameters.properties ?? {}),
+            tab: {
+              type: 'string',
+              description: 'Run against this tab id (from browser_tabs { action: "list" }) instead of the tab on screen. The active tab does not change.',
+            },
+          },
+        }
+      : tool.parameters
     return {
       ...tool,
-      execute: (args, exec) => execSignals.run({ signal: exec?.signal }, () => execute(args, exec)),
+      parameters,
+      ...(parallelReads.has(tool.name) ? { isConcurrencySafe: () => true } : {}),
+      execute: (args, exec) => {
+        const tab = typeof args?.tab === 'string' ? args.tab.trim() : ''
+        const run = () => execute(args, exec)
+        const scoped = tab === '' ? run : () => withTab(tab, run)
+        return execSignals.run({ signal: exec?.signal }, scoped)
+      },
     }
   })
   // Every write tool gets `effect` on both paths (SPEC-004 B4, TICKET-042):

@@ -168,6 +168,17 @@ export const Config = z.object({
   })
     .default({})
     .description('In-page visual feedback for agent actions (TICKET-055).'),
+
+  tabs: z.object({
+    // TICKET-064: the user-visible switch for multi-tab work. Page tools accept
+    // a `tab` id; this only decides whether different tabs may run at the same
+    // time. Writes stay serialized either way.
+    parallel: z.boolean()
+      .default(DEFAULTS.tabs.parallel)
+      .description('Let page commands aimed at different tabs overlap (reads only — writes stay one at a time). Set false to queue every page command in the session, which is the pre-1.5.29 behaviour.'),
+  })
+    .default({})
+    .description('Multi-tab routing and parallel reads (TICKET-064).'),
 })
 
 /**

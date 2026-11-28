@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 67
+    const CLIENT_REV = 68
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -569,6 +569,28 @@ window.__ModuleLoader__.load({
         feedbackConfigCache = { enabled: true, durationMs: 900 }
       }
       return feedbackConfigCache
+    }
+
+    /** Multi-tab policy from the host config, fetched once (TICKET-064). @type {null | { parallel: boolean }} */
+    let tabsConfigCache = null
+
+    /**
+     * Read the multi-tab policy (TICKET-064).
+     *
+     * `tabs.parallel` decides whether commands aimed at different tabs may run at
+     * the same time. Unreadable config means "parallel", which is the shipped
+     * default; the serialized fallback is the user-visible switch.
+     * @returns {Promise<{ parallel: boolean }>} resolved policy.
+     */
+    async function tabsConfig() {
+      if (tabsConfigCache !== null) return tabsConfigCache
+      try {
+        const response = await callHost('/config')
+        tabsConfigCache = { parallel: response?.values?.tabs?.parallel !== false }
+      } catch (error) {
+        tabsConfigCache = { parallel: true }
+      }
+      return tabsConfigCache
     }
 
     /**
@@ -2824,6 +2846,20 @@ window.__ModuleLoader__.load({
         return tab === null ? null : tab.guest
       }
 
+      /**
+       * Find a tab by the id `browser_tabs { action:"list" }` reports (TICKET-064).
+       *
+       * Tools may name a tab explicitly; the caller decides what a miss means.
+       * @param {string} id
+       * @returns {object | null} the tab struct, or null.
+       */
+      tabById(id) {
+        const wanted = typeof id === 'string' ? id : ''
+        if (wanted === '') return null
+        const tab = this.tabs.find((entry) => entry.id === wanted)
+        return tab === undefined ? null : tab
+      }
+
       /** Push the current tab list to React, if anyone is listening. */
       changed() {
         if (typeof this.hooks.onChange === 'function') this.hooks.onChange(this.snapshot())
@@ -3443,12 +3479,24 @@ window.__ModuleLoader__.load({
         })
         tabsRef.current = store
 
+        // TICKET-064: every page command may name a tab. Commands for the same
+        // tab run one after another; with `tabs.parallel` (the default) commands
+        // for different tabs may run at the same time, so two reads can overlap.
+        // Turning the switch off puts the whole session back on one queue.
+        const queues = new Map()
+        const enqueue = (key, task) => {
+          const tail = queues.get(key) ?? Promise.resolve()
+          const next = tail.then(task, task)
+          queues.set(key, next.then(() => undefined, () => undefined))
+          return next
+        }
         const runner = (command) => {
           if (command.type === 'tabs') {
             return runTabCommand(store, command).catch((error) => failCommand(command, error))
           }
           // `browser_open({ newTab:true })` adds a tab first, then loads the URL
-          // into it; everything else runs against the tab on screen.
+          // into it; everything else runs against the tab named by `tab` or the
+          // tab on screen.
           if (command.type === 'open' && command.params?.newTab === true) {
             return (async () => {
               let tab
@@ -3463,13 +3511,23 @@ window.__ModuleLoader__.load({
               await runCommand(tab.guest, command, sessionId)
             })()
           }
-          const guest = store.activeGuest()
-          if (guest === null) {
-            return failCommand(command, new Error(
-              'the browser panel has no tab yet (it is still starting); retry in a moment.',
-            ))
+          const requested = typeof command.params?.tab === 'string' ? command.params.tab.trim() : ''
+          const target = requested === '' ? store.activeTab() : store.tabById(requested)
+          if (target === null) {
+            return failCommand(command, new Error(requested === ''
+              ? 'the browser panel has no tab yet (it is still starting); retry in a moment.'
+              : `tab_not_found: there is no tab "${requested}" in this panel. `
+                + 'Call browser_tabs({ action: "list" }) and use an id from that answer.'))
           }
-          return runCommand(guest, command, sessionId)
+          return tabsConfig().then((policy) => {
+            const key = policy.parallel === false ? `session:${sessionId}` : `tab:${target.id}`
+            return enqueue(key, async () => {
+              // Pointing needs the tab in front of the person, or the highlight
+              // is drawn on a page nobody can see.
+              if (command.type === 'pick' && target.id !== store.activeId) store.activate(target.id)
+              await runCommand(target.guest, command, sessionId)
+            })
+          })
         }
         runner.isLive = () => {
           const guest = store.activeGuest()

@@ -9,10 +9,10 @@
 `dsh-plugin-agent-browser` · DSH 桌面端插件
 
 <p>
-  <img alt="version 1.5.28" src="https://img.shields.io/badge/version-1.5.28-2563eb?style=flat-square" />
+  <img alt="version 1.5.29" src="https://img.shields.io/badge/version-1.5.29-2563eb?style=flat-square" />
   <img alt="DSH 0.2.2 - 0.3.0" src="https://img.shields.io/badge/DSH-0.2.2%20~%200.3.0-1d4ed8?style=flat-square" />
   <img alt="17 tools" src="https://img.shields.io/badge/tools-17-0f766e?style=flat-square" />
-  <img alt="470 tests passed" src="https://img.shields.io/badge/tests-470%20passed-16a34a?style=flat-square" />
+  <img alt="477 tests passed" src="https://img.shields.io/badge/tests-477%20passed-16a34a?style=flat-square" />
   <img alt="platform Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-475569?style=flat-square" />
   <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-0284c7?style=flat-square" />
 </p>
@@ -79,7 +79,7 @@ DSH 桌面端本来就能开网页：你点开、你操作。这个插件补的�
 | **失败不毁现场** | 导航失败自动退回上一页，错误里带 `nav_dns` / `nav_cert` / `nav_blocked` 等具体原因；错误页上不会返回空树假成功 |
 | **过程看得见** | Web 端为截图 / 打开 / 下载各出一张工具卡片，模型调了什么、页面长什么样，一眼可查 |
 | **设置就在 DSH 里** | 装好后「设置」左侧多一页 **浏览器面板**：行为、预算、下载、搜索兜底、会话白名单、本地文件服务六组表单，改完保存即可，不用手改 YAML |
-| **工程化底座** | 动态端口 + 每进程令牌、21 个稳定错误码、取消、策略接缝、470 个单测 |
+| **工程化底座** | 动态端口 + 每进程令牌、21 个稳定错误码、取消、策略接缝、477 个单测 |
 
 ## 快速开始
 
@@ -98,7 +98,7 @@ DSH 桌面端本来就能开网页：你点开、你操作。这个插件补的�
 
 ```text
 plugin_manager action: install_bundle
-                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-1.5.28.tgz
+                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-1.5.29.tgz
 ```
 
 ### 3. 打开面板
@@ -243,6 +243,7 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 | `approvals.sensitiveSites` | `[]` | 这些站点每次都问，即使选过「本会话允许本站」 |
 | `dialogs.mode` | `record` | 页面 `alert/confirm/prompt` 默认被拦截并记录（`confirm` 答否、`prompt` 答取消），页面不冻结；`off` 恢复原生弹窗（会冻结到人点掉） |
 | `feedback.enabled` | `true` | 每个动作后在页面上画一笔落点痕迹（点击涟漪、元素高亮、拖拽连线），纯展示层、页面收不到事件，关掉即静默 |
+| `tabs.parallel` | `true` | 不同标签的读动作可以同时跑（写仍串行）；关掉后整会话回到串行。页面工具都能用 `tab` 参数指定标签 |
 
 ## 写动作确认（`approvals`，默认开启）
 
@@ -267,7 +268,6 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 - **批量上传/下载是「逐项执行、一次确认」**：整批在动手前校验（地址、文件、URL），开跑后个别失败会如实列在结果里，已完成的项不会被回滚。
 - **`target=_blank` 的附件是黑洞**：点了既不导航也不落盘，附件一律用 `browser_download({ url })`。
 - **动作时间线活在当前宿主进程**：最多 200 条，DSH 退出/插件重载即清空、不落盘；只记工具调用（不记页面内部事件或其他插件）；`browser_timeline` 自身读取不记录。
-- **文件索引只看两个产出目录**：`browser_files` 只列 `<workspace>/screenshots/` 与下载目录（不递归、不读内容、不删除不移动）；`since` 用文件 mtime，复制/解压可能保留旧时间。
 - **文件索引只看两个产出目录**：`browser_files` 只列 `<workspace>/screenshots/` 与下载目录（不递归、不读内容、不删除不移动）；`since` 用文件 mtime，复制/解压可能保留旧时间。
 - **取消只保证"不再等、不再下发新命令"**，已经发到页面里的动作不会撤销；写动作若已被面板拉走，取消后返回 `action_unknown`（可能已执行，先 snapshot 核对）。
 - **整页拼接有上限**：默认 10000 CSS 像素、最多 16000 设备像素行，超了会停下并在结果里标 `truncated`。
@@ -306,7 +306,7 @@ screenshots/    运行截图 —— 案例证据与复跑留档
 仓库是纯 JS，**没有构建步骤**；插件源码在 `plugin/`，发布产物在 `dist/`。
 
 ```bash
-# 单测（470 例）
+# 单测（477 例）
 node --test --test-timeout=60000 plugin/test/*.test.mjs
 
 # 打包 tgz
@@ -327,6 +327,8 @@ node tools/check-docs.mjs
 ## 友链
 
 本项目已链接认可 [LINUX DO](https://linux.do) 社区。
+
+- **多标签定向与读并行**：页面工具都接受 `tab`（`browser_tabs list` 的 id），命令落到该标签、活动标签不变；`browser_snapshot`/`browser_read` 可并发，写仍串行；`browser_pick { tab }` 先切前台；人工相位仍按会话判定；后台标签截图可能因不可见而空白/延迟；`tabs.parallel:false` 可退回串行。
 
 ## License
 

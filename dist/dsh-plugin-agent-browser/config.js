@@ -76,6 +76,13 @@ export const DEFAULTS = Object.freeze({
     enabled: false,
     maxResults: 5,
   }),
+  tabs: Object.freeze({
+    // TICKET-064: commands that name a tab run against that tab. `true` lets
+    // reads from different tabs overlap (writes still run one at a time);
+    // `false` puts every page command on one session-wide queue, which is the
+    // 1.5.28 behaviour and the user-visible switch for the parallel feature.
+    parallel: true,
+  }),
   static: Object.freeze({
     maxBytes: 32 * 1024 * 1024,
   }),
@@ -160,7 +167,7 @@ function oneOf(value, fallback, allowed, name) {
  * than coerced. The schema normally catches those first — this is the second
  * line of defence for a config assembled by hand in a test or a probe.
  * @param {object} [config] - the loader row's `config`.
- * @returns {{ bridge: object, limits: object, downloads: object, static: object, sessions: object, searchFallback: object, approvals: object, dialogs: object, feedback: object }}
+ * @returns {{ bridge: object, limits: object, downloads: object, static: object, sessions: object, searchFallback: object, approvals: object, dialogs: object, feedback: object, tabs: object }}
  */
 export function normalizeConfig(config = {}) {
   const row = config ?? {}
@@ -208,6 +215,9 @@ export function normalizeConfig(config = {}) {
     feedback: {
       enabled: flag(readField(row.feedback?.enabled, DEFAULTS.feedback.enabled), DEFAULTS.feedback.enabled, 'feedback.enabled'),
       durationMs: Math.min(5000, Math.max(100, natural(row.feedback?.durationMs, DEFAULTS.feedback.durationMs, 'feedback.durationMs'))),
+    },
+    tabs: {
+      parallel: flag(readField(row.tabs?.parallel, DEFAULTS.tabs.parallel), DEFAULTS.tabs.parallel, 'tabs.parallel'),
     },
   }
 }

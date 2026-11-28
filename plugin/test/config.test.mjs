@@ -31,8 +31,16 @@ test('an empty row resolves to the 1.1.x behaviour', () => {
     dialogs: { mode: 'record' },
     // TICKET-055: in-page marks are drawn for agent actions unless turned off.
     feedback: { enabled: true, durationMs: 900 },
+    // TICKET-064: commands aimed at different tabs may overlap unless the switch is off.
+    tabs: { parallel: true },
   })
   assert.deepEqual(settings.bridge, DEFAULTS.bridge)
+})
+
+test('TICKET-064 group: multi-tab reads default to parallel and can be serialized', () => {
+  assert.deepEqual(normalizeConfig().tabs, { parallel: true })
+  assert.deepEqual(normalizeConfig({ tabs: { parallel: false } }).tabs, { parallel: false })
+  assert.deepEqual(normalizeConfig({ tabs: null }).tabs, { parallel: true })
 })
 
 test('a missing or null group falls back to its defaults', () => {
@@ -122,6 +130,7 @@ test('a value of the wrong shape is refused, not coerced', () => {
     [{ static: { maxBytes: null } }, undefined],
     [{ feedback: { enabled: 'yes' } }, /feedback\.enabled/],
     [{ feedback: { durationMs: -1 } }, /feedback\.durationMs/],
+  [{ tabs: { parallel: 'yes' } }, /tabs\.parallel/],
     [{ feedback: { durationMs: 2.5 } }, /feedback\.durationMs/],
   ]
   for (const [row, pattern] of cases) {

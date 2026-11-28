@@ -87,6 +87,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
     feedback:
       enabled: true
       durationMs: 900
+    tabs:
+      parallel: true
 ```
 
 ### 完整字段表
@@ -116,6 +118,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | `dialogs.mode` | `record` \| `off` | `record` | 改后重载 | 页面调用 `alert` / `confirm` / `prompt` 时怎么办。`record` = 拦截并保守作答（`confirm` 答 false、`prompt` 答 null），把弹窗内容列在工具结果里，页面不会卡死；`off` = 原生弹窗（会冻结页面直到人去点）。见下文「JS 弹窗」 |
 | `feedback.enabled` | boolean | `true` | 改后重载 | 每个动作结束后在页面上画一笔落点痕迹（点击涟漪 + 点、悬停光标点、滚动/输入的元素高亮、拖拽连线），让人看得见 agent 刚才碰到哪儿。纯覆盖层：`pointer-events:none`、不派发事件、不改页面状态；关掉即完全静默，动作本身不受影响 |
 | `feedback.durationMs` | 整数 | `900` | 改后重载 | 痕迹停留时长（100–5000ms，超界夹取） |
+| `tabs.parallel` | boolean | `true` | 改后重载 | 允许指向不同标签的读动作同时进行（写动作仍一次一个）；关掉后整会话回到串行排队。页面工具都可以用 `tab` 参数指定标签（`browser_tabs { action: "list" }` 取 id） |
 
 要点：
 
@@ -316,4 +319,5 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 - `browser_files` 只列 `screenshots/` 与下载目录（不递归、不读内容、不删除不移动），`since` 以文件 mtime 为准。
 - `browser_fill` 是整批动作：全部字段校验通过后才写第一个字符；`submit` 后只等 350ms 观察地址变化，需要更确切的提交结果请用 `browser_wait` / `browser_snapshot` 核对。
 - `browser_files` 只列 `screenshots/` 与下载目录（不递归、不读内容、不删除不移动），`since` 以文件 mtime 为准。
-- 确认只覆盖四类已知写动作（输入、提交、下载、执行脚本）。页面自己接住的副作用（例如"加入购物车"这类 AJAX 按钮）按普通点击处理，不触发确认。
+- 确认覆盖六类已知写动作（输入、提交、下载、执行脚本、上传、拖拽）。页面自己接住的副作用（例如"加入购物车"这类 AJAX 按钮）按普通点击处理，不触发确认。
+- **多标签定向与读并行**：页面工具都接受 `tab`（`browser_tabs { action: "list" }` 的 id），命令落到该标签的 webview 而活动标签不变；`browser_snapshot`/`browser_read` 可并发（写仍一次一个）；`browser_pick { tab }` 会先把目标标签切到前台；人工相位仍按会话判定；后台标签截图可能因不可见而空白/延迟；`tabs.parallel: false` 可退回整会话串行。
