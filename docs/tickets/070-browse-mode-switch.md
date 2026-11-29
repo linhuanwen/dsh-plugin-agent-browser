@@ -1,6 +1,6 @@
 # TICKET-070 · 会话级「协作浏览 / 后台搜索」开关
 
-**状态**：✅ 已实现（单测 15 例全绿，真机验收见 §4.2）· 2026-11-29 · 能力扩展（会话状态 + 提示词 + 相位联动 + 客户端按钮）
+**状态**：✅ 已实现（单测 16 例全绿，真机目视项见 §4.2）· 2026-11-29 · 能力扩展（会话状态 + 提示词 + 相位联动 + 客户端按钮）
 **依据**：[`docs/design/browser-trigger-rules.md`](../design/browser-trigger-rules.md) §1（两模式对照）、[`docs/decisions/012-browse-mode-switch.md`](../decisions/012-browse-mode-switch.md)（为什么不做成两个 preset）
 **来源**：用户 m00143（"两个模式"的想法）、m00201（先讨论"1 是否够、是否必须 3"）、m00323（"点一下开关 = 立刻开面板，本对话转入协作模式，再点一下回默认后台"；位置先放会话头部）、m00681（"更新完之后就当做 2.0.0 版本"）
 **前置**：[`docs/tickets/035-tool-routing-prompt.md`](035-tool-routing-prompt.md)（提示词段与 `/health` 诊断）、[`docs/tickets/069-browser-trigger-rules.md`](069-browser-trigger-rules.md)（后台规则段，本工单让它在协作模式下退场）、[`docs/decisions/002-human-input-during-agent.md`](../decisions/002-human-input-during-agent.md)（人一动手 agent 就让位）
@@ -72,7 +72,7 @@
 
 ## 4. 证据
 
-### 4.1 单测（`plugin/test/browse-mode.test.mjs`，15 例）
+### 4.1 单测（`plugin/test/browse-mode.test.mjs`，16 例；另补 `guards.test.mjs` 4 例）
 
 - 词汇表与默认值；命令别名与拼错（`unknown argument "wotch"`，且不翻开关）；
 - `stickyShow` 六种组合（`watch` 把 `always` 降 `once`、`manual` 仍是 `never`、`route` 原样）；
@@ -87,13 +87,23 @@
 
 同时修正两处因本工单而失效的既有断言：`guards.test.mjs`（`rev: 5` → `6`，并断言四个新监听各一个）、`lifecycle.test.mjs`（原来断言"只 inject 一次 `webServer`"，现在还有 `commands`——改为按依赖查找而不是按位置/计数）。
 
-### 4.2 真机（待做）
+### 4.2 真机（2.0.0 装机后：可自动验的部分 + 待目视确认的部分）
 
-- 头部按钮点一下：侧栏立刻出现、状态点亮、`/health` 的 `states[].mode === 'watch'`；
-- 再点一下回 `route`：`/health` 与按钮同时变化；
-- `activation: always` + `watch`：跑一条多步任务，侧栏**只开一次**，不反复抢焦；
-- 人在面板里点一下页面：`phase` 变 `taken_over`，下一次 `browser_click` 拿到"用户已接管"；点「交还 Agent」后恢复正常；
-- `browser_pick` 点选**不**触发接管；页面里人滚动**不**触发接管。
+**已经由脚本/单测钉住、不需要人看的**：
+
+- 宿主侧 `/mode`（POST/GET）、`/pending.modes` 与 `#modes` 表：`browse-mode.test.mjs` 走真实 HTTP 往返（起真桥、带真 token），400/200/幂等/跨会话独立全覆盖；
+- 段落切换与 `/health.diagnostics.browse` / `.trigger`：同一进程内 `route` 会话 `injected: true`、`watch` 会话 `injected: false`，且 `trigger` 的 `mode` 字段仍报配置值（变的只是效果）；
+- `stickyShow`：`always` + `watch` → `once`，`manual` 仍 `never`，且 `createGate` 确实把它带进 `options.show`；
+- `guards.js` 的四类输入、三道豁免（untrusted / `__dshAgentInputUntil` 窗口内 / `browser_pick` 期间）与 20 次上限：`guards.test.mjs` 用真源码 + DOM stub 每一条都断言过。
+
+**必须由人在面板里目视确认的**（宿主桥的 token 是每进程随机、只经 discovery 下发给面板，agent 侧拿不到，`/health` 直连是 403；且面板隐藏时 `browser_screenshot` / `browser_eval` 会被 `approval_required` 挡下，所以这一步无法自动化）：
+
+- [ ] 会话标题旁出现 `后台搜索` 按钮，点一下变 `协作浏览` 且侧栏立刻展开；再点回 `后台搜索`；
+- [ ] 点完进入 `watch` 后，跑一条多步任务，侧栏只开一次、不反复抢焦；
+- [ ] 在面板里直接点一下页面：徽章自动变「你已接管」，随后一次 `browser_click` 拿到 `panel_taken_over`；点「交还 Agent」后恢复；
+- [ ] `browser_pick` 点选与页面内滚动都不触发接管。
+
+（前三项若不对，排查顺序：①刷新页面让 `client.js` 的 `CLIENT_REV 73` 生效；②`browser_open` 一次让页面重注 `guards.js` 的 `REV 6`；③`browser_timeline` 看 `mode local` / `human input` 两条记录有没有出现。）
 
 ## 5. 不做
 
@@ -111,7 +121,7 @@
 - [x] `stickyShow` 在 `watch` 下把 `always` 降为 `once`
 - [x] `inject/guards.js` `REV = 6`，四类输入 + 三道豁免 + `console.warn` 上报
 - [x] `client.js` `CLIENT_REV = 73`，头部按钮 + `console-message` → `taken_over`
-- [x] `plugin/test/browse-mode.test.mjs` 15 例全绿；全量 **548 / 548**
+- [x] `plugin/test/browse-mode.test.mjs` 16 例全绿（含 `/health` 随会话形态翻转）；`guards.test.mjs` 补 4 例；全量 **553 / 553**
 - [x] `node tools/check-docs.mjs` 七项全绿（打包清单 9 inject + 18 宿主模块）
-- [ ] 真机五项（§4.2）
-- [ ] 两份 README 的开关说明与 `docs/README.md` 计数
+- [x] 两份 README 的开关说明（`dist/.../README.md` 的「两种联网形态」节 + 根 README 的 `trigger.mode` 行）与 `docs/README.md` 计数（70 张工单 / 12 篇决策）
+- [ ] 真机目视四项（§4.2 下半段：头部按钮、watch 不抢焦、人一碰就让位、pick 与滚动不触发）

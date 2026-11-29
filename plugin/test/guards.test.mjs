@@ -412,6 +412,99 @@ test('network: XHR records HTTP errors and transport failures', () => {
   assert.equal(stub.win.__dshNetwork[1].error, 'request failed or aborted')
 })
 
+// --- TICKET-070: a human touching the page is a takeover --------------------
+
+/** The `dsh-human-input` lines the guard wrote through `console.warn`. */
+function humanReports(stub) {
+  return stub.consoleCalls
+    .filter(([level, message]) => level === 'warn' && typeof message === 'string' && message.startsWith('dsh-human-input '))
+    .map(([, message]) => JSON.parse(message.slice('dsh-human-input '.length)))
+}
+
+/**
+ * Fire one input event with the stub globals installed.
+ *
+ * The human-input listeners read `window` when they run (that is the point: the
+ * panel writes the marker after the document was injected), so plain `fire()`
+ * is not enough for them. `console` is swapped as well: `guards.js` calls the
+ * bare global `console` — which in a page *is* `window.console` — so a stub only
+ * on `window` would let its reports leak to the test runner's own console.
+ */
+function fireIn(stub, type, event) {
+  const previousDocument = globalThis.document
+  const previousWindow = globalThis.window
+  const previousConsole = globalThis.console
+  globalThis.document = stub.doc
+  globalThis.window = stub.win
+  globalThis.console = stub.win.console
+  try {
+    fire(stub, type, event)
+  } finally {
+    globalThis.document = previousDocument
+    globalThis.window = previousWindow
+    globalThis.console = previousConsole
+  }
+}
+
+test('human input: a trusted pointerdown is reported once, with its target', () => {
+  const stub = dom()
+  install(stub, 'agent')
+  const anchor = element({ tagName: 'A' })
+  fireIn(stub, 'pointerdown', { isTrusted: true, target: anchor })
+  const reports = humanReports(stub)
+  assert.equal(reports.length, 1)
+  assert.equal(reports[0].kind, 'pointer')
+  assert.equal(reports[0].target, 'a')
+  assert.deepEqual(stub.win.__dshHumanInput, { kind: 'pointer', count: 1, target: 'a' })
+})
+
+test('human input: the four kinds are watched, scroll and hover are not', () => {
+  const stub = dom()
+  install(stub, 'agent')
+  assert.deepEqual(
+    ['pointerdown', 'keydown', 'paste', 'dragstart'].filter((type) => (stub.listeners.get(type)?.length ?? 0) > 0),
+    ['pointerdown', 'keydown', 'paste', 'dragstart'],
+  )
+  // Reading a page the agent is driving is not a takeover: no listener at all.
+  assert.equal(stub.listeners.get('scroll'), undefined)
+  assert.equal(stub.listeners.get('mouseover'), undefined)
+  assert.equal(stub.listeners.get('wheel'), undefined)
+})
+
+test('human input: script-synthesised events and the agent\'s own input are ignored', () => {
+  const stub = dom()
+  install(stub, 'agent')
+  // A page's own `element.click()` is untrusted; so is anything a script makes.
+  fireIn(stub, 'pointerdown', { isTrusted: false, target: element() })
+  assert.deepEqual(humanReports(stub), [], 'untrusted events are not the human')
+
+  // `sendInputEvent` produces trusted events, so the panel stamps a window.
+  stub.win.__dshAgentInputUntil = Date.now() + 5_000
+  fireIn(stub, 'keydown', { isTrusted: true, target: element() })
+  assert.deepEqual(humanReports(stub), [], 'the agent\'s own keys must not read as a takeover')
+
+  // Once the window closes, the next real click counts again.
+  stub.win.__dshAgentInputUntil = Date.now() - 1
+  fireIn(stub, 'pointerdown', { isTrusted: true, target: element() })
+  assert.equal(humanReports(stub).length, 1)
+})
+
+test('human input: a pick gesture is exempt, and the count is capped', () => {
+  const stub = dom()
+  install(stub, 'agent')
+  stub.win.__dshPick = { cleaned: false }
+  fireIn(stub, 'pointerdown', { isTrusted: true, target: element() })
+  assert.deepEqual(humanReports(stub), [], 'the click that picks an element is not a takeover')
+
+  stub.win.__dshPick = { cleaned: true }
+  for (let index = 0; index < 30; index += 1) {
+    fireIn(stub, 'pointerdown', { isTrusted: true, target: element() })
+  }
+  const reports = humanReports(stub)
+  assert.equal(reports.length, 20, 'a scripted flood cannot drown the panel log')
+  assert.equal(reports.at(-1).count, 20)
+})
+
 test('network: the buffer keeps the last 40 and trims long URLs', async () => {
   const stub = dom({ fetch: async () => ({ ok: false, status: 500, type: 'basic' }) })
   install(stub, 'agent')

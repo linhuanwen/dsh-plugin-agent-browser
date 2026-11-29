@@ -72,18 +72,24 @@
 - `triggerText` 关键词（background mode / 清单 / 403 / 404 / 空清单渲染 `none`）；`refuseFetchReason` 文案；
 - `createPolicy` 的 guard 未被放宽。
 
-全量例数由 521 → **548**（新增 trigger 12 + browse 15），`README.md` 的 badge 与 `tools/audit.mjs` 的 G 项已同步。
+全量例数由 521 → **553**（新增 trigger 12 + browse 16 + guards 4），`README.md` 的 badge 与 `tools/audit.mjs` 的 G 项已同步。
 
-### 4.2 真机（待做）
+### 4.2 真机（2.0.0 装机后实测）
 
-- `web_fetch` 打 `https://map.baidu.com/`（清单内）与 `https://www.douban.com/`（清单外，static-ok 4545 字）各一次，比对回执与 `/health.trigger`；
-- 后台模式下开一个 `browser_open({ path })` 走本地页面（§2 第 1 步，两模式同）；
-- 关掉 `trigger.mode` 后行为回到 1.5.33 基线（`/health` 无 `trigger` 段或 `mode: off`）。
+- **清单内被拒，且拒了两次才放行**：`web_fetch https://map.baidu.com/` 连拒 2 次，第三次放行。拒稿原文：
+
+  > `web_fetch was not sent: map.baidu.com is on this installation's browser-only list, because a plain HTTP GET returns an empty shell (or a sign-in page) instead of the content. Use browser_open for this URL instead — the panel renders it, and a human can sign in there. Nothing was fetched, so no request was wasted.`
+
+  第三次回执 `Fetched https://map.baidu.com/ (HTTP 200)`，正文只有「百度地图」四个字——**这正是它该在清单上的原因**（裸 GET 只有 4 字）。次数与 `TRIGGER_RETRY_LIMIT = 2` 一致。
+- `web_fetch https://www.12306.cn/` 同样连拒两次、第三次放行（`HTTP 200`，重定向到 `/index/`），说明计数按「会话 × 站点」而非全局。
+- **清单外不受影响**：`web_fetch https://www.douban.com/` 一次通过（HTTP 200、正文完整），证明清单精度，没有把能读的站也拦掉。
+- **`browser_*` 不受 trigger 影响**：`browser_open https://example.com` → `Opened https://example.com/ — Example Domain`。
+- **`/health.trigger` 可观测**：单测钉住了「同一进程内 `route` 会话 `injected: true`、`watch` 会话 `injected: false`」这一条（`browse-mode.test.mjs` 的 `/health shows the trigger rule switching off when a session enters watch mode`）；真机上 `/health` 需要桥的 bearer token，面板侧才拿得到，故这条以单测为准（原因见 §5 与本仓 `docs/decisions/012` 的「已知未覆盖」）。
 
 ## 5. 不做
 
 - 不把清单写死成常量（用户明确要配置）；
-- 不因为「拦不到 `web_fetch`」就放弃整张清单——清单 + 提示词仍是有价值的半交付，但**必须在工单里如实标注**，不能声称"已硬拦"。
+- 不预先假定「拦不到 `web_fetch`」。§3.3 已验明 `ctx.tools.guard` 是进程级守卫，宿主自己的工具也拦得住，因此硬规则按原设计落地；若将来宿主改了守卫的作用域，退回「提示词 + 文档」的半交付时**必须**在本工单如实降级，不能继续声称硬拦。
 
 ## 6. 验收清单
 
@@ -91,8 +97,8 @@
 - [x] `plugin/index.js` 的 `Config.trigger` 与 `check-docs` 第 1 项（配置字段 28 个）一致
 - [x] 用户 README 字段表与配置示例 YAML 同步（`check-docs` 第 1、3 项）
 - [x] `triggerText` 含六步判定 + 禁止清单，且 `trigger.mode === 'off'` 时输出空串（单测）
-- [ ] `/health` 暴露 `trigger` 状态，能在关/开之间观察到变化（真机）
-- [ ] `browser_open` description 含 17 站点清单的判定句（本轮未改 description：清单改由提示词段承担，描述已在 1.4.15 加了"When to use it"，§10 的对照实验证明改描述无效）
+- [x] `/health` 暴露 `trigger` 状态（`diagnostics.trigger`），且能观察到随会话形态开关（单测 `browse-mode.test.mjs` 的 `/health shows the trigger rule switching off…`；真机 `/health` 需桥 token，面板侧才拿得到）
+- [x] `browser_open` description **本轮不改**，理由已写在 §5 与 `docs/design/browser-trigger-rules.md` §6（1.4.15 已加 "When to use it"，§10 的对照实验测得 0/2 → 0/2，改描述无效；清单由提示词段与守卫承担）
 - [x] 复核 `web_fetch` 拦截的可行性，结论（**能**，依据见 §3.3）写回本工单
 - [x] `node tools/check-docs.mjs` 七项全绿（`audit` 待打包后复跑）
 - [x] `docs/README.md` 的「## tickets/ —— N 张工单」计数与文件数一致（70）

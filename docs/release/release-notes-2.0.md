@@ -15,7 +15,7 @@
 | 许可 / 元数据 | `license: MIT`、`private: false`、`engines.dsh: ">=0.2.2-rc.3 <0.3.0"`、peer `@deepseek-ai/schemastery ^3.19.0` |
 | 新增源文件 | `plugin/trigger.js`（默认清单 17 条、`normalizeSitePattern`、`matchedSite`、`decideFetch`、`refuseFetchReason`、`triggerText`）；`plugin/browse.js`（`BROWSE_SECTION` 段落、`parseBrowseInput` 别名表、`stickyShow`、`registerBrowseCommand`） |
 | 改动的源文件 | `plugin/config.js`（`trigger` 组 + `DEFAULT_TRIGGER`）、`plugin/index.js`（`Config.trigger`）、`plugin/apply.js`（`HOST_REV` 39→40、`TRIGGER_SECTION` 3051、`registerTriggerPrompt`、`createTriggerGuard`、`registerBrowsePrompt`、gate 增 `modeOf`）、`plugin/bridge.js`（`#modes` + `/mode` + 三个读路径的 `mode`）、`plugin/tools.js`（`send` 用 `stickyShow`）、`plugin/client.js`（`CLIENT_REV` 72→73、头部按钮、`console-message` 上行、`stampAgentInput`）、`plugin/inject/guards.js`（`REV` 5→6、四类 trusted 输入上报） |
-| 单测 | `548 / 548` 通过（`node --test plugin/test/*.test.mjs`）；新增 `trigger-rules.test.mjs` 12 例、`browse-mode.test.mjs` 15 例 |
+| 单测 | `553 / 553` 通过（`node --test plugin/test/*.test.mjs`）；新增 `trigger-rules.test.mjs` 12 例、`browse-mode.test.mjs` 16 例、`guards.test.mjs` 补 4 例 |
 | 单测文件 | 50 个（`plugin/test/*.test.mjs`） |
 | 文档一致性 | `node tools/check-docs.mjs` 七项全绿（配置字段 28、工具 20、YAML 17 顶层字段、decisions 12、B11、file:line 12、打包清单：9 个 inject 脚本 + 18 个宿主模块 + `dist/package.json` files） |
 
@@ -42,7 +42,7 @@ plugin_manager list_plugins   # 目标行：include:agent-browser-panel / enable
 | 会话标题旁 | 无 | 多一个按钮：`后台搜索` ⇄ `协作浏览`；点成协作会顺手把面板展开 | 一个对话一套姿态，不影响别的会话 |
 | `/browse` 命令 | 无 | `/browse`（进协作）、`/browse off`（回后台）、`/browse watch`；拼错报 `unknown argument` | 命令结果只给人看，不进模型历史 |
 | 配置字段 | 26 | **28**（`trigger.mode`、`trigger.sites`） | 设置页多一组「后台联网规则」 |
-| 单测 | 521 | **548** | 新增 27 例 |
+| 单测 | 521 | **553** | 新增 32 例 |
 
 ## 4. 两个新开关怎么工作（用户视角）
 

@@ -12,7 +12,7 @@
   <img alt="version 2.0.0" src="https://img.shields.io/badge/version-2.0.0-2563eb?style=flat-square" />
   <img alt="DSH 0.2.2 - 0.3.0" src="https://img.shields.io/badge/DSH-0.2.2%20~%200.3.0-1d4ed8?style=flat-square" />
   <img alt="20 tools" src="https://img.shields.io/badge/tools-20-0f766e?style=flat-square" />
-  <img alt="548 tests passed" src="https://img.shields.io/badge/tests-548%20passed-16a34a?style=flat-square" />
+  <img alt="553 tests passed" src="https://img.shields.io/badge/tests-553%20passed-16a34a?style=flat-square" />
   <img alt="platform Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-475569?style=flat-square" />
   <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-0284c7?style=flat-square" />
 </p>

@@ -25,7 +25,7 @@ import {
   stickyShow,
   watchText,
 } from '../browse.js'
-import { applyAgentBrowser, createTriggerGuard, ROUTING_SECTION, TRIGGER_SECTION } from '../apply.js'
+import { applyAgentBrowser, createTriggerGuard, ROUTING_SECTION, TRIGGER_ORDER, TRIGGER_SECTION } from '../apply.js'
 import { Bridge, BRIDGE_PREFIX } from '../bridge.js'
 import { createGate } from '../tools.js'
 
@@ -386,6 +386,99 @@ test('the plugin wires the mode paragraph, the command and the guard together', 
   assert.equal(browse.text({ agent: { id: 's1' } }), '', 'a fresh conversation is in route mode')
   assert.ok(injected.some((deps) => deps.includes('commands')), '/browse is registered through inject')
   assert.deepEqual(registered, TOOL_NAMES, 'the switch must not change the tool list')
+})
+
+test('/health shows the trigger rule switching off when a session enters watch mode', () => {
+  // TICKET-069 acceptance: "the rule can be observed turning off and on from
+  // outside the model". `/health` is the only place that answers it, and the
+  // answer has to be per session: two conversations in one process can disagree.
+  const sections = []
+  const diagnostics = []
+  const mode = new Map()
+  const ctx = {
+    logger: { debug() {} },
+    get: () => undefined,
+    effect(callback) {
+      callback()
+    },
+    inject(deps, callback) {
+      if (deps.includes('commands')) callback({ commands: { register: () => () => {} } })
+    },
+    tools: {
+      definitions: () => TOOL_NAMES.map((name) => ({ name })),
+      register() {
+        return () => {}
+      },
+      guard() {
+        return () => {}
+      },
+    },
+    systemPrompt: {
+      section(spec) {
+        sections.push(spec)
+        return () => {}
+      },
+    },
+  }
+  const bridge = class {
+    async start() {
+      return 8792
+    }
+    note() {}
+    setDiagnostics(fields) {
+      diagnostics.push(fields)
+    }
+    modeOf(sessionId) {
+      return { mode: mode.get(sessionId) ?? 'route', since: 0, source: '' }
+    }
+    setMode(sessionId, next) {
+      mode.set(sessionId, next)
+      return { mode: next, since: 1, source: 'command' }
+    }
+    hasClient() {
+      return true
+    }
+    takeDigest() {
+      return ''
+    }
+    async close() {}
+    async request() {
+      throw new Error('a test must not send commands')
+    }
+  }
+  const sites = class {
+    async dispose() {}
+  }
+  applyAgentBrowser(
+    ctx,
+    { trigger: { mode: 'hard' }, routing: 'off' },
+    { Bridge: bridge, StaticSites: sites, createTools: () => TOOL_NAMES.map((name) => ({ name })), logger: () => {} },
+  )
+  const trigger = sections.find((section) => section.name === TRIGGER_SECTION)
+  assert.ok(trigger, 'the trigger paragraph must be registered')
+
+  const lastTrigger = () => diagnostics.map((fields) => fields.trigger).filter(Boolean).at(-1)
+
+  // Background mode: the rule is in the prompt and `/health` says so.
+  assert.match(trigger.text({ agent: { id: 's1' } }), /browser_open/)
+  assert.deepEqual(lastTrigger(), {
+    mode: 'hard',
+    sites: 17,
+    source: 'builtin',
+    injected: true,
+    order: TRIGGER_ORDER,
+  })
+
+  // The same session in watch mode: the collaboration paragraph replaces it, and
+  // the diagnostics must not keep claiming a rule that is no longer in the prompt.
+  mode.set('s1', 'watch')
+  assert.equal(trigger.text({ agent: { id: 's1' } }), '')
+  assert.equal(lastTrigger().injected, false)
+  assert.equal(lastTrigger().mode, 'hard', 'the configured mode did not change, only its effect')
+
+  // A different session in the same process still gets the rule.
+  assert.match(trigger.text({ agent: { id: 's2' } }), /browser_open/)
+  assert.equal(lastTrigger().injected, true)
 })
 
 test('guards.js reports trusted human input and stands down for agent input', () => {
