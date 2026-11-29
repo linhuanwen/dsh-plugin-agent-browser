@@ -119,4 +119,4 @@
 - [x] 全量 510 → 517 全绿；`node tools/check-docs.mjs` 七项全绿
 - [x] 1.5.32 打包/装机；`docs/cases/040-iframe-cases.md` 真机证据（L7 按单测记录）
 - [x] 文档：release notes 1.5.32、PROGRESS、docs/README、SPEC-004 B3、跨域研究报告
-- [x] 提交 → 推 main → tag v1.5.32 → Release → 仓库简介 → 汇报
+- [x] 发布：commit `9a5765c` / tag v1.5.32 / Release `462057111`（413,431 B / sha `099b2347…`）/ 仓库简介
