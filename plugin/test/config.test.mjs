@@ -33,8 +33,16 @@ test('an empty row resolves to the 1.1.x behaviour', () => {
     feedback: { enabled: true, durationMs: 900 },
     // TICKET-064: commands aimed at different tabs may overlap unless the switch is off.
     tabs: { parallel: true },
+    // TICKET-066: a cancellation reaches the page's running job unless turned off.
+    cancel: { pageWork: true },
   })
   assert.deepEqual(settings.bridge, DEFAULTS.bridge)
+})
+
+test('TICKET-066 group: cancellation reaches page work by default and can stop at the result', () => {
+  assert.deepEqual(normalizeConfig().cancel, { pageWork: true })
+  assert.deepEqual(normalizeConfig({ cancel: { pageWork: false } }).cancel, { pageWork: false })
+  assert.deepEqual(normalizeConfig({ cancel: null }).cancel, { pageWork: true })
 })
 
 test('TICKET-064 group: multi-tab reads default to parallel and can be serialized', () => {
@@ -132,6 +140,7 @@ test('a value of the wrong shape is refused, not coerced', () => {
     [{ feedback: { durationMs: -1 } }, /feedback\.durationMs/],
     [{ downloads: { pageSession: 'yes' } }, /downloads\.pageSession/],
     [{ tabs: { parallel: 'yes' } }, /tabs\.parallel/],
+    [{ cancel: { pageWork: 'yes' } }, /cancel\.pageWork/],
     [{ feedback: { durationMs: 2.5 } }, /feedback\.durationMs/],
   ]
   for (const [row, pattern] of cases) {

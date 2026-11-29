@@ -182,6 +182,16 @@ export const Config = z.object({
   })
     .default({})
     .description('Multi-tab routing and parallel reads (TICKET-064).'),
+
+  cancel: z.object({
+    // TICKET-066: the user-visible switch for cancellation reaching into the
+    // page. Off keeps the old "drop the result, let the work finish" shape.
+    pageWork: z.boolean()
+      .default(DEFAULTS.cancel.pageWork)
+      .description('When a tool call is cancelled, also tell the page to stop a job it is running (today: the page-session download transfer). Off drops the result but lets the job finish.'),
+  })
+    .default({})
+    .description('How far a cancellation propagates (TICKET-066).'),
 })
 
 /**

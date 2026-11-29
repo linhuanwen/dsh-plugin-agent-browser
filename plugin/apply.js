@@ -48,6 +48,7 @@ export const CONFIG_FIELDS = Object.freeze({
   dialogs: 'restart',
   feedback: 'restart',
   tabs: 'restart',
+  cancel: 'restart',
 })
 
 /**
@@ -125,6 +126,9 @@ export function snapshotConfig(config, settings) {
     },
     tabs: {
       parallel: readField(config?.tabs?.parallel, settings.tabs?.parallel) !== false,
+    },
+    cancel: {
+      pageWork: readField(config?.cancel?.pageWork, settings.cancel?.pageWork) !== false,
     },
   }
 }

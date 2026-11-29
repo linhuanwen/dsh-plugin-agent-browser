@@ -9,10 +9,10 @@
 `dsh-plugin-agent-browser` · DSH 桌面端插件
 
 <p>
-  <img alt="version 1.5.29" src="https://img.shields.io/badge/version-1.5.30-2563eb?style=flat-square" />
+  <img alt="version 1.5.31" src="https://img.shields.io/badge/version-1.5.31-2563eb?style=flat-square" />
   <img alt="DSH 0.2.2 - 0.3.0" src="https://img.shields.io/badge/DSH-0.2.2%20~%200.3.0-1d4ed8?style=flat-square" />
   <img alt="17 tools" src="https://img.shields.io/badge/tools-17-0f766e?style=flat-square" />
-  <img alt="501 tests passed" src="https://img.shields.io/badge/tests-501%20passed-16a34a?style=flat-square" />
+  <img alt="510 tests passed" src="https://img.shields.io/badge/tests-510%20passed-16a34a?style=flat-square" />
   <img alt="platform Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-475569?style=flat-square" />
   <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-0284c7?style=flat-square" />
 </p>
@@ -79,7 +79,7 @@ DSH 桌面端本来就能开网页：你点开、你操作。这个插件补的�
 | **失败不毁现场** | 导航失败自动退回上一页，错误里带 `nav_dns` / `nav_cert` / `nav_blocked` 等具体原因；错误页上不会返回空树假成功 |
 | **过程看得见** | Web 端为截图 / 打开 / 下载各出一张工具卡片，模型调了什么、页面长什么样，一眼可查 |
 | **设置就在 DSH 里** | 装好后「设置」左侧多一页 **浏览器面板**：行为、预算、下载、搜索兜底、会话白名单、本地文件服务六组表单，改完保存即可，不用手改 YAML |
-| **工程化底座** | 动态端口 + 每进程令牌、21 个稳定错误码、取消、策略接缝、501 个单测 |
+| **工程化底座** | 动态端口 + 每进程令牌、21 个稳定错误码、取消、策略接缝、510 个单测 |
 
 ## 快速开始
 
@@ -98,7 +98,7 @@ DSH 桌面端本来就能开网页：你点开、你操作。这个插件补的�
 
 ```text
 plugin_manager action: install_bundle
-                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-1.5.30.tgz
+                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-1.5.31.tgz
 ```
 
 ### 3. 打开面板
@@ -244,6 +244,7 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 | `dialogs.mode` | `record` | 页面 `alert/confirm/prompt` 默认被拦截并记录（`confirm` 答否、`prompt` 答取消），页面不冻结；`off` 恢复原生弹窗（会冻结到人点掉） |
 | `feedback.enabled` | `true` | 每个动作后在页面上画一笔落点痕迹（点击涟漪、元素高亮、拖拽连线），纯展示层、页面收不到事件，关掉即静默 |
 | `tabs.parallel` | `true` | 不同标签的读动作可以同时跑（写仍串行）；关掉后整会话回到串行。页面工具都能用 `tab` 参数指定标签 |
+| `cancel.pageWork` | `true` | 调用被取消时，除了丢弃结果，还让页面停下正在跑的作业（目前是页面会话下载的传输）；关掉后页面作业会自己跑完（1.5.30 的行为） |
 
 ## 写动作确认（`approvals`，默认开启）
 
@@ -269,7 +270,7 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 - **`target=_blank` 的附件是黑洞**：点了既不导航也不落盘，附件一律用 `browser_download({ url })`。
 - **动作时间线活在当前宿主进程**：最多 200 条，DSH 退出/插件重载即清空、不落盘；只记工具调用（不记页面内部事件或其他插件）；`browser_timeline` 自身读取不记录。
 - **文件索引只看两个产出目录**：`browser_files` 只列 `<workspace>/screenshots/` 与下载目录（不递归、不读内容、不删除不移动）；`since` 用文件 mtime，复制/解压可能保留旧时间。
-- **取消只保证"不再等、不再下发新命令"**，已经发到页面里的动作不会撤销；写动作若已被面板拉走，取消后返回 `action_unknown`（可能已执行，先 snapshot 核对）。
+- **取消传播到页面为止，不撤销已发生的动作**：取消会立即失败、撤掉还在等你的确认条、跳过面板里排队未执行的命令，并按 `cancel.pageWork`（默认开）通知页面中止正在跑的长作业（目前是页面会话下载的传输）；已经落到页面上的动作不会被撤销，写动作若已被面板拉走，取消后返回 `action_unknown`（可能已执行，先 snapshot 核对）。页面里的任意 JS（`browser_eval`）无法被中断，只能丢弃结果。
 - **整页拼接有上限**：默认 10000 CSS 像素、最多 16000 设备像素行，超了会停下并在结果里标 `truncated`。
 - **JS 弹窗只覆盖页面脚本期**：守卫在 `dom-ready` 后注入，内联脚本在解析期弹的窗、以及 `beforeunload` 的「页面留人」仍未处理（前者需 preload 探针，后者需宿主 `will-prevent-unload`）；普通 `alert/confirm/prompt` 已拦截并记录。
 
@@ -306,7 +307,7 @@ screenshots/    运行截图 —— 案例证据与复跑留档
 仓库是纯 JS，**没有构建步骤**；插件源码在 `plugin/`，发布产物在 `dist/`。
 
 ```bash
-# 单测（501 例）
+# 单测（510 例）
 node --test --test-timeout=60000 plugin/test/*.test.mjs
 
 # 打包 tgz
@@ -329,6 +330,7 @@ node tools/check-docs.mjs
 本项目已链接认可 [LINUX DO](https://linux.do) 社区。
 
 - **多标签定向与读并行**：页面工具都接受 `tab`（`browser_tabs list` 的 id），命令落到该标签、活动标签不变；`browser_snapshot`/`browser_read` 可并发，写仍串行；`browser_pick { tab }` 先切前台；人工相位仍按会话判定；后台标签截图可能因不可见而空白/延迟；`tabs.parallel:false` 可退回串行。
+- **取消传播**：取消一个调用会连带撤掉它还在等的确认条、跳过多标签队列里尚未执行的命令，并按 `cancel.pageWork`（默认开）中止页面里正在跑的长作业（页面会话下载的传输、目标标签的加载）；页面里已发生的动作和任意 `browser_eval` 不会被撤销/中断。
 
 ## License
 

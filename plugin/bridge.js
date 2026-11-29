@@ -506,11 +506,17 @@ export class Bridge {
    * action itself, and it returns only once the human has decided or the budget
    * is gone.
    * @param {string} sessionId - the agent session whose panel should ask.
-   * @param {{ origin?: string, actionClass?: string, summary?: string, timeoutMs?: number }} [options]
+   * @param {{ origin?: string, actionClass?: string, summary?: string, timeoutMs?: number, signal?: AbortSignal }} [options]
    * @returns {Promise<{ decision: 'once' | 'site' }>} the user's answer.
    */
   async approve(sessionId, options = {}) {
     if (this.#closed) throw new AgentBrowserError('bridge_closed', 'the browser panel bridge is shut down')
+    // TICKET-066: the caller may give up while the human is still deciding. The
+    // prompt is then withdrawn (the panel stops showing it on the next poll) and
+    // the call fails as cancelled, so the session is not left with a prompt that
+    // blocks the next write for half a minute.
+    const signal = options.signal
+    if (signal?.aborted === true) throw cancelledError()
     // The human's phase outranks the prompt (SPEC-003 C8): asking "may I type?"
     // while a verification wall is up, or while the user owns the panel, would
     // paint a prompt the answer to which cannot be honoured anyway.
@@ -539,6 +545,7 @@ export class Bridge {
         id: `a${++this.#approvalSeq}`,
         sessionId, origin, actionClass, summary, timeoutMs,
         issuedAt: Date.now(), resolve, reject, timer: null, watchdog: null,
+        signal: undefined, onAbort: undefined,
       }
       this.#approvals.set(sessionId, entry)
       this.note('approval asked', {
@@ -552,6 +559,11 @@ export class Bridge {
         if (this.#lastPollAt < entry.issuedAt) this.#finishApproval(sessionId, entry, 'unavailable')
       }, 500)
       entry.watchdog.unref?.()
+      if (typeof signal?.addEventListener === 'function') {
+        entry.signal = signal
+        entry.onAbort = () => { this.#finishApproval(sessionId, entry, 'cancelled') }
+        signal.addEventListener('abort', entry.onAbort, { once: true })
+      }
       this.#wake()
     })
   }
@@ -560,7 +572,7 @@ export class Bridge {
    * Resolve one approval exactly once and drop it from the pending map.
    * @param {string} sessionId - the session that owns it.
    * @param {object} entry - the approval record created by `approve`.
-   * @param {'once' | 'site' | 'deny' | 'timeout' | 'unavailable'} decision - the outcome.
+   * @param {'once' | 'site' | 'deny' | 'timeout' | 'unavailable' | 'cancelled'} decision - the outcome.
    */
   #finishApproval(sessionId, entry, decision) {
     const current = this.#approvals.get(sessionId)
@@ -568,6 +580,21 @@ export class Bridge {
     this.#approvals.delete(sessionId)
     clearTimeout(entry.timer)
     clearTimeout(entry.watchdog)
+    // TICKET-066: the abort listener is removed with the prompt (a timer or a
+    // human answer must not leave an abort handler pointing at a dead entry).
+    if (entry.signal !== undefined && typeof entry.onAbort === 'function') {
+      try {
+        entry.signal.removeEventListener('abort', entry.onAbort)
+      } catch {
+        // A signal from another realm (a test) may refuse; the entry is dead anyway.
+      }
+      entry.onAbort = undefined
+    }
+    if (decision === 'cancelled') {
+      this.note('approval withdrawn', { session: short(sessionId), origin: shortUrl(entry.origin) })
+      entry.reject(cancelledError())
+      return
+    }
     if (decision === 'once' || decision === 'site') {
       this.note('approval granted', { session: short(sessionId), decision, origin: shortUrl(entry.origin) })
       entry.resolve({ decision })

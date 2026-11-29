@@ -86,6 +86,13 @@ export const DEFAULTS = Object.freeze({
     // 1.5.28 behaviour and the user-visible switch for the parallel feature.
     parallel: true,
   }),
+  cancel: Object.freeze({
+    // TICKET-066: when the caller gives up, the page can be told to stop a job it
+    // is running (today: the page-session download's transfer). Off restores the
+    // pre-1.5.31 shape — the result is dropped, the work runs to the end — which
+    // is the user-visible switch for cancellation reaching into the page.
+    pageWork: true,
+  }),
   static: Object.freeze({
     maxBytes: 32 * 1024 * 1024,
   }),
@@ -170,7 +177,7 @@ function oneOf(value, fallback, allowed, name) {
  * than coerced. The schema normally catches those first — this is the second
  * line of defence for a config assembled by hand in a test or a probe.
  * @param {object} [config] - the loader row's `config`.
- * @returns {{ bridge: object, limits: object, downloads: object, static: object, sessions: object, searchFallback: object, approvals: object, dialogs: object, feedback: object, tabs: object }}
+ * @returns {{ bridge: object, limits: object, downloads: object, static: object, sessions: object, searchFallback: object, approvals: object, dialogs: object, feedback: object, tabs: object, cancel: object }}
  */
 export function normalizeConfig(config = {}) {
   const row = config ?? {}
@@ -222,6 +229,9 @@ export function normalizeConfig(config = {}) {
     },
     tabs: {
       parallel: flag(readField(row.tabs?.parallel, DEFAULTS.tabs.parallel), DEFAULTS.tabs.parallel, 'tabs.parallel'),
+    },
+    cancel: {
+      pageWork: flag(readField(row.cancel?.pageWork, DEFAULTS.cancel.pageWork), DEFAULTS.cancel.pageWork, 'cancel.pageWork'),
     },
   }
 }

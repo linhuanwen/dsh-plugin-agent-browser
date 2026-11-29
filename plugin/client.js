@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 69
+    const CLIENT_REV = 70
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -593,6 +593,29 @@ window.__ModuleLoader__.load({
       return tabsConfigCache
     }
 
+    /** Cancellation policy from the host config, fetched once (TICKET-066). @type {null | { pageWork: boolean }} */
+    let cancelConfigCache = null
+
+    /**
+     * Read the cancellation policy (TICKET-066).
+     *
+     * `cancel.pageWork` decides whether giving up also tells the page to stop the
+     * job it is running (currently the page-session download's transfer). Off
+     * restores the pre-1.5.31 shape: the result is dropped, the work runs on.
+     * Unreadable config means "on", which is the shipped default.
+     * @returns {Promise<{ pageWork: boolean }>} resolved policy.
+     */
+    async function cancelConfig() {
+      if (cancelConfigCache !== null) return cancelConfigCache
+      try {
+        const response = await callHost('/config')
+        cancelConfigCache = { pageWork: response?.values?.cancel?.pageWork !== false }
+      } catch (error) {
+        cancelConfigCache = { pageWork: true }
+      }
+      return cancelConfigCache
+    }
+
     /**
      * Fetch the in-page feedback source (TICKET-055), once per panel.
      * @returns {Promise<string>} the single function expression, or '' if unavailable.
@@ -790,6 +813,16 @@ window.__ModuleLoader__.load({
 
     /** Run one command against a guest and settle it — unless the host cancelled it. */
     async function runCommand(guest, command, sessionId) {
+      // TICKET-066: a command can be pulled into a per-tab queue and wait there
+      // behind another command. By the time its turn comes the caller may have
+      // given up, and the host has already rejected the call. Running it now
+      // would be exactly the "late click" the queue exists to prevent, so the
+      // cancel frame's mark is honoured before anything touches the page.
+      if (cancelledIds.delete(command.id)) {
+        report('cancel skipped', { id: command.id, type: command.type })
+        setState({ note: 'Cancelled' })
+        return
+      }
       report('run', { id: command.id, type: command.type })
       setState({ commands: state.commands + 1, note: `Agent: ${command.type}` })
       // Fit policy travels with every command, so a session that wants 100% keeps
@@ -912,8 +945,15 @@ window.__ModuleLoader__.load({
           const source = typeof params.source === 'string' ? params.source : ''
           if (source === '') throw new Error('the page-session download source was not delivered')
           const timeout = Number.isFinite(params.timeoutMs) ? params.timeoutMs : 60_000
+          // TICKET-066: the page registers this id's AbortController while it
+          // loads, so a cancel frame can end the transfer itself instead of only
+          // discarding the answer.
           result = await withTimeout(
-            guest.evaluate(`(${source})(${JSON.stringify({ url: params.url, maxBytes: params.maxBytes })})`),
+            guest.evaluate(`(${source})(${JSON.stringify({
+              url: params.url,
+              maxBytes: params.maxBytes,
+              token: command.id,
+            })})`),
             timeout,
             'the page did not finish reading the file',
           )
@@ -978,6 +1018,17 @@ window.__ModuleLoader__.load({
           } catch (error) {
             report('cancel stop failed', { id: target, error: String(error?.message ?? error) })
           }
+        }
+        // TICKET-066: a job inside the page (today, a page-session download
+        // loading a file) can be told to stop as well. Nothing heroically waits
+        // for it: a page that ignores the request still has its result dropped.
+        if (guest !== undefined) {
+          void cancelConfig()
+            .then((policy) => {
+              if (policy.pageWork === false) return undefined
+              return guest.cancelPageWork(target)
+            })
+            .catch((error) => report('cancel page work failed', { id: target, error: String(error?.message ?? error) }))
         }
         // It may still be parked waiting for a panel to mount; drop it from there
         // too, so the queued command never runs at all.
@@ -1661,7 +1712,33 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** Device-independent pixels per guest CSS pixel: 1 unless zoom is native. */
+      /**
+       * Ask one in-page job to stop, when the page can be asked.
+       *
+       * TICKET-066: `pageDownload` registers an `AbortController` under its
+       * command id while it loads a file (`__dshPageCancels`). Aborting it ends
+       * the transfer instead of letting an 8 MiB download run into the void
+       * after its caller has gone. It is best effort in the honest sense: a page
+       * that cannot be reached, or a job that never registered, simply keeps its
+       * old behaviour (result dropped, work continues).
+       * @param {string} id - the command id the page registered under.
+       * @returns {Promise<void>} resolves when the page was told (or failed).
+       */
+      async cancelPageWork(id) {
+        const key = JSON.stringify(String(id ?? ''))
+        try {
+          await this.element?.executeJavaScript?.(
+            `(function(){var jobs=window.__dshPageCancels;var job=jobs&&jobs[${key}];`
+            + 'if(job&&typeof job.abort==="function")job.abort()})()',
+            true,
+          )
+        } catch {
+          // A page that cannot answer this simply keeps loading; the cancel frame
+          // already made sure its result is not used.
+        }
+      }
+
+
       dipScale() {
         return this.canZoom ? this.zoom : 1
       }

@@ -90,6 +90,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
       durationMs: 900
     tabs:
       parallel: true
+    cancel:
+      pageWork: true
 ```
 
 ### 完整字段表
@@ -121,6 +123,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | `feedback.enabled` | boolean | `true` | 改后重载 | 每个动作结束后在页面上画一笔落点痕迹（点击涟漪 + 点、悬停光标点、滚动/输入的元素高亮、拖拽连线），让人看得见 agent 刚才碰到哪儿。纯覆盖层：`pointer-events:none`、不派发事件、不改页面状态；关掉即完全静默，动作本身不受影响 |
 | `feedback.durationMs` | 整数 | `900` | 改后重载 | 痕迹停留时长（100–5000ms，超界夹取） |
 | `tabs.parallel` | boolean | `true` | 改后重载 | 允许指向不同标签的读动作同时进行（写动作仍一次一个）；关掉后整会话回到串行排队。页面工具都可以用 `tab` 参数指定标签（`browser_tabs { action: "list" }` 取 id） |
+| `cancel.pageWork` | boolean | `true` | 改后重载 | 取消一个工具调用时，是否也通知页面停下它正在跑的作业（目前是页面会话下载的传输）。关掉后取消只丢弃结果、让页面作业自己跑完（1.5.30 的行为）；确认条被撤回、面板队列跳过迟到的命令不受这个开关影响 |
 
 要点：
 
@@ -203,6 +206,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | 会话白名单 | `sessions.allowlist` | 同上 |
 | 本地文件服务 | `static.maxBytes` | 同上 |
 | 可见反馈 | `feedback.enabled`、`feedback.durationMs` | 同上 |
+| 多标签 | `tabs.parallel` | 同上 |
+| 取消 | `cancel.pageWork` | 同上 |
 
 页面顶部直接显示现况：桥的 origin 与端口、已注册几个工具、当前几个会话持有浏览器。保存时只提交改动过的顶层字段；"需要重启"的那几组会明确提示插件正在重新加载。写配置走的是 DSH 自己的 config editor（和你在「插件」里改 YAML 是同一个通道），所以 `cordis.patch.yml` 永远不会被本插件改写。
 
@@ -314,7 +319,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 - 页面把控件标成 disabled 用的往往是 class（`layui-disabled` 之类），不是 `disabled` 属性：这类点击照发，结果里会带 `Heads up: its class list says …`。
 - **附件链接是黑洞**：`target=_blank` 的 PDF/DOC 附件点了既不导航也不落盘（Electron 当下载处理，本插件没有下载处理器）。附件一律用 `browser_download({ url })`。
 - `browser_screenshot` 的整页拼接有上限：默认 `maxHeight:10000` CSS 像素、最多 16000 设备像素行，超了就停下并在结果里说 `truncated`。`fixed`/`sticky` 元素在拼接期间会被临时隐藏（否则每一帧都会重复印一遍页头），拼完恢复。面板在后台或最小化时截图会超时，和点击一样要把窗口切到前台。
-- 取消（`browser_*` 调用被中断）保证的是"不再等、不再下发新命令"；**已经发到页面里的动作不会撤销**（例如已经按下的点击）。
+- 取消（`browser_*` 调用被中断）保证的是"不再等、不再下发新命令"；**已经发到页面里的动作不会撤销**（例如已经按下的点击）。取消还会撤掉它仍在等的确认条、跳过多标签队列里尚未执行的命令，并按 `cancel.pageWork`（默认开）通知页面中止正在跑的长作业（页面会话下载的传输、目标标签的加载）；`browser_eval` 里正在跑的任意 JS 无法被中断，只能丢弃结果。
 - 写动作确认按「站点」判断，不是按「这一页是否登录后」：面板读不到 HttpOnly Cookie，无法判断登录状态，所以规则是"每个站点第一次写动作问一次"（见 SPEC-003 / 决策 010）。
 - `browser_read` 只读渲染后的文字（`innerText`）与真 `<table>`：不读几何/样式/HTML 源码，div 伪表格不猜，跨域 iframe 文本不可读；预算 `maxChars`/`maxTables`/`maxRows` 截断时会明说。
 - `browser_timeline` 与面板「动作 N 条」只活在当前宿主进程：DSH 退出、插件重载/重装即清空，最多 200 条，只记工具调用，不落盘。

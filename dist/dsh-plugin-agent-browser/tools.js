@@ -4618,11 +4618,16 @@ export function createGate(bridge, policy = {}) {
     }
     const target = request?.target ?? null
     const summary = summarize(actionClass, origin, target)
+    // TICKET-066: the prompt is part of the call, so it is abortable like the
+    // call itself. Giving up withdraws it instead of leaving a dead confirmation
+    // bar (and a blocked session) behind.
+    const signal = execSignals.getStore()?.signal
     const answer = await bridge.approve(sessionId, {
       origin,
       actionClass,
       summary,
       ...(settings.timeoutMs === undefined ? {} : { timeoutMs: settings.timeoutMs }),
+      ...(signal === undefined ? {} : { signal }),
     })
     if (answer !== null && typeof answer === 'object' && answer.decision === 'site') {
       grants.grant(sessionId, origin)
