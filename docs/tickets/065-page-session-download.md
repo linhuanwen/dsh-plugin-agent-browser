@@ -96,4 +96,4 @@
 - [x] 配置 `downloads.pageSession` 默认关，关闭时零审批零请求
 - [x] 单测 501/501、check-docs 七项全绿
 - [x] 1.5.30 打包装机 + 真机证据（case 038）
-- [ ] 发布（commit / tag v1.5.30 / Release / 仓库简介）
+- [x] 发布（commit 4f843e / tag v1.5.30 / Release 462015222 / 仓库简介）
