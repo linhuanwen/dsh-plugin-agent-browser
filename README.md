@@ -9,10 +9,10 @@
 `dsh-plugin-agent-browser` · DSH 桌面端插件
 
 <p>
-  <img alt="version 1.5.29" src="https://img.shields.io/badge/version-1.5.29-2563eb?style=flat-square" />
+  <img alt="version 1.5.29" src="https://img.shields.io/badge/version-1.5.30-2563eb?style=flat-square" />
   <img alt="DSH 0.2.2 - 0.3.0" src="https://img.shields.io/badge/DSH-0.2.2%20~%200.3.0-1d4ed8?style=flat-square" />
   <img alt="17 tools" src="https://img.shields.io/badge/tools-17-0f766e?style=flat-square" />
-  <img alt="477 tests passed" src="https://img.shields.io/badge/tests-477%20passed-16a34a?style=flat-square" />
+  <img alt="501 tests passed" src="https://img.shields.io/badge/tests-501%20passed-16a34a?style=flat-square" />
   <img alt="platform Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-475569?style=flat-square" />
   <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-0284c7?style=flat-square" />
 </p>
@@ -79,7 +79,7 @@ DSH 桌面端本来就能开网页：你点开、你操作。这个插件补的�
 | **失败不毁现场** | 导航失败自动退回上一页，错误里带 `nav_dns` / `nav_cert` / `nav_blocked` 等具体原因；错误页上不会返回空树假成功 |
 | **过程看得见** | Web 端为截图 / 打开 / 下载各出一张工具卡片，模型调了什么、页面长什么样，一眼可查 |
 | **设置就在 DSH 里** | 装好后「设置」左侧多一页 **浏览器面板**：行为、预算、下载、搜索兜底、会话白名单、本地文件服务六组表单，改完保存即可，不用手改 YAML |
-| **工程化底座** | 动态端口 + 每进程令牌、21 个稳定错误码、取消、策略接缝、477 个单测 |
+| **工程化底座** | 动态端口 + 每进程令牌、21 个稳定错误码、取消、策略接缝、501 个单测 |
 
 ## 快速开始
 
@@ -98,7 +98,7 @@ DSH 桌面端本来就能开网页：你点开、你操作。这个插件补的�
 
 ```text
 plugin_manager action: install_bundle
-                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-1.5.29.tgz
+                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-1.5.30.tgz
 ```
 
 ### 3. 打开面板
@@ -138,7 +138,7 @@ Agent 会自己走完 `browser_open` → `browser_snapshot` → 按 `ref` 点搜
 | `browser_press` | 按一个键或组合键；`Alt+Left` / `Alt+Right` / `F5` 会走面板的导航动作 |
 | `browser_upload` | 把工作区里的文件放进页面的 `<input type=file>`：写动作、站点首次确认；单 input 用 `files`，多 input 用 `fields`（最多 10 个输入、20 个文件，一次确认）；单文件 2 MiB、单 input 合计 4 MiB、批量合计 8 MiB，路径不许出工作区 |
 | `browser_eval` | 在页面里求值（不够用时才用，永远不要用它绕过登录或验证）；可整体关闭 |
-| `browser_download` | 把附件下到工作区 `downloads/`，返回路径、字节数、sha256；单文件用 `url`，多个用 `urls`（最多 10 个，整批先校验、一次确认、逐项结果）；可执行类扩展名会被拒 |
+| `browser_download` | 把附件下到工作区 `downloads/`，返回路径、字节数、sha256；单文件用 `url`，多个用 `urls`（最多 10 个，整批先校验、一次确认、逐项结果）；可执行类扩展名会被拒。默认在宿主侧 fetch（不带页面 Cookie）；需要页面登录态时加 `withPageSession: true`（须先开启 `downloads.pageSession`，字节由页面带 Cookie 取出） |
 | `browser_timeline` | 回读这台宿主上最近执行过的动作：工具、成败、错误码、参数摘要、截图/下载的文件路径；纯读、零审批，面板关着也能查 |
 | `browser_files` | 列出工作区里这台宿主写下的文件（`screenshots/` 截图与下载目录），可按 `kind` / 路径子串 / `since` 过滤，附带大小与时间；纯读、零审批，面板关着、DSH 重启后仍然能查 |
 
@@ -218,7 +218,7 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 
 两个例外要知道：
 
-- `browser_download` 永远不受这三档影响——它在宿主侧用 `fetch` 跑，既不开面板也不需要面板。
+- 普通 `browser_download` 不受这三档影响——它在宿主侧用 `fetch` 跑，既不开面板也不需要面板；`withPageSession: true` 例外，它要借面板页面的登录态，因此需要一个活着的面板。
 - `auto` / `always` 只能打开面板页签并展开右栏，**不能把你切换到别的会话**。如果那条命令所属的会话不在屏幕上，面板拿不到页面，5 秒后仍会返回"panel is not on screen"，此时切回那个会话再重试即可。
 
 保存只提交你改动过的字段；写配置走的是 DSH 自己的 config editor，所以**本插件永远不会去改你的 `cordis.patch.yml`**。需要重载的那几组，页面会等插件重新连上、读回新值之后再提示成功。
@@ -264,7 +264,7 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 - **验证墙可能漏报**。检测器按 URL / 标题 / DOM / 文案判断；1.5.x 补上了「正在进行安全验证 / 验证您是人类」这类文案、`challenge-platform` iframe 与打开后 2 秒内的二次复检，并已在 `nopecha.com/demo/cloudflare` 真站回归通过（`needs_human` → 脚本被拒 → 人工过墙后恢复，[`docs/tickets/033`](docs/tickets/033-challenge-detection-gap.md)）；其他厂商的墙尚未取样，上线仍按「检测可能不触发，请人工接管」使用。
 - **写动作确认按站点判断，不按登录态**：面板读不到 HttpOnly Cookie，所以无法区分「登录后的页面」；只好用「站点首次写动作」这个可观测信号代替（[`docs/spec/003`](docs/spec/003-first-touch-approval-spec.md)）。
 - **只覆盖六类写动作**：输入、会提交表单的点击/Enter、下载、脚本、上传、拖拽。非表单按钮的副作用（比如「删除」按钮发 `fetch`）按读处理，不会被拦。
-- **`browser_download` 走宿主侧 `fetch`，不带页面 Cookie**：需要登录态才能下载的链接会拿到登录页而不是文件。
+- **`browser_download` 默认走宿主侧 `fetch`，不带页面 Cookie**：需要登录态才能下载的链接会拿到登录页而不是文件。1.5.30 起可开启 `downloads.pageSession` 并传 `withPageSession: true`，让面板页面带着自己的 Cookie 去读（只对同源或站点放行 CORS 的文件有效，CSP 也可能拦；回执标 `via: "page-session"`）。
 - **批量上传/下载是「逐项执行、一次确认」**：整批在动手前校验（地址、文件、URL），开跑后个别失败会如实列在结果里，已完成的项不会被回滚。
 - **`target=_blank` 的附件是黑洞**：点了既不导航也不落盘，附件一律用 `browser_download({ url })`。
 - **动作时间线活在当前宿主进程**：最多 200 条，DSH 退出/插件重载即清空、不落盘；只记工具调用（不记页面内部事件或其他插件）；`browser_timeline` 自身读取不记录。
@@ -306,7 +306,7 @@ screenshots/    运行截图 —— 案例证据与复跑留档
 仓库是纯 JS，**没有构建步骤**；插件源码在 `plugin/`，发布产物在 `dist/`。
 
 ```bash
-# 单测（477 例）
+# 单测（501 例）
 node --test --test-timeout=60000 plugin/test/*.test.mjs
 
 # 打包 tgz

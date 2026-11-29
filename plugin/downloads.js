@@ -4,8 +4,10 @@
  * Everything else in this plugin is a round trip to the panel (it owns the
  * `<webview>`). A file is different: the host has Node, `fetch` and the
  * filesystem, so the shortest honest path is "fetch it here, write it there,
- * report the hash". Doing it in the page would only buy cookies, and that case
- * is opt-in (`via: 'page'`, not implemented yet) rather than the default.
+ * report the hash". The one thing that path cannot do is carry the browser's
+ * cookies; TICKET-065 adds that as an explicit opt-in (`withPageSession`), where
+ * the *page* reads the bytes with `credentials: 'include'` and the host only
+ * writes what it received (`savePageSessionBytes`).
  *
  * Two rules are load-bearing and easy to get wrong later:
  *  - a name from a header is never trusted with a path, and an existing file is
@@ -32,6 +34,25 @@ export const DOWNLOADS_DIR = 'downloads'
 
 /** Extensions that mean "this was supposed to be a document". */
 const DOCUMENT_EXTENSIONS = new Set(['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.zip', '.rar', '.7z'])
+
+/**
+ * Ceiling for one page-session download (TICKET-065).
+ *
+ * The bytes travel page → bridge → host as base64, so the real cost is about
+ * 1.34× the file: this cap keeps one reply under the bridge's 32 MiB body limit
+ * with room to spare, and keeps a hostile page from asking the panel to build a
+ * giant string. The configured `downloads.maxBytes` still applies on top.
+ */
+export const PAGE_SESSION_MAX_BYTES = 8 * 1024 * 1024
+
+/** The extension the url claimed, for "this was a document, not a login page". */
+function documentExtensionOf(url) {
+  try {
+    return basename(new URL(url).pathname).toLowerCase().replace(/^.*(\.[^.]+)$/, '$1')
+  } catch {
+    return ''
+  }
+}
 
 /** Extension per content type, for urls that end in a query string or nothing. */
 const MIME_EXTENSIONS = new Map([
@@ -365,12 +386,7 @@ export async function downloadTo(root, options) {
 
   // A wall or a login page answers 200 with html. If the link looked like a
   // document, that is not the document: say so instead of saving a login page.
-  let wantedExtension = ''
-  try {
-    wantedExtension = basename(new URL(finalUrl).pathname).toLowerCase().replace(/^.*(\.[^.]+)$/, '$1')
-  } catch {
-    wantedExtension = ''
-  }
+  const wantedExtension = documentExtensionOf(finalUrl)
   if ((mime === 'text/html' || mime === 'application/xhtml+xml') && DOCUMENT_EXTENSIONS.has(wantedExtension)) {
     throw new DownloadError(
       'http',
@@ -396,6 +412,103 @@ export async function downloadTo(root, options) {
   })
   // Policy decides on the resolved name and the real size, which is the only
   // moment both are known and nothing has been written yet (TICKET-024).
+  if (typeof options.checkTarget === 'function') {
+    await options.checkTarget({ filename, bytes: body.byteLength, mime, finalUrl })
+  }
+  const dir = await ensureDownloadsDir(root, options.dir ?? DOWNLOADS_DIR)
+  const target = await reserveTarget(dir, filename)
+  try {
+    await fsp.writeFile(target, body)
+  } catch (error) {
+    throw new DownloadError('write', `cannot write ${target}: ${error?.message ?? error}`)
+  }
+  return {
+    path: relative(root, target).replace(/\\/g, '/'),
+    bytes: body.byteLength,
+    sha256: sha256(body),
+    mime: mime === '' ? 'application/octet-stream' : mime,
+    finalUrl,
+  }
+}
+
+/**
+ * Save bytes the page fetched with the user's session (TICKET-065).
+ *
+ * The page did the network part because only it has the cookies; everything
+ * that makes a download safe stays here, on the host: the url is still checked,
+ * the configured size ceiling still applies (and is capped harder by
+ * `PAGE_SESSION_MAX_BYTES`), the size the page claims must match the bytes that
+ * actually arrived, the document-versus-login-page check still runs, the policy
+ * hook still decides before anything is written, and the hash is computed from
+ * the bytes we hold rather than trusted from the page.
+ *
+ * Nothing partial is kept: either the file exists and hashes, or a
+ * `DownloadError` explains which stage refused it.
+ * @param {string} root - absolute session working directory.
+ * @param {object} options - what the page fetched.
+ * @param {string} options.url - the url the tool asked for (absolute http(s)).
+ * @param {Buffer} options.body - decoded file bytes.
+ * @param {string} [options.finalUrl] - where redirects landed.
+ * @param {string} [options.mime] - the page's content type.
+ * @param {string} [options.disposition] - the page's content-disposition.
+ * @param {number} [options.reportedBytes] - the size the page said it had.
+ * @param {string} [options.filename] - a preferred name.
+ * @param {string} [options.dir] - directory under the workspace, from config.
+ * @param {number} [options.maxBytes] - byte ceiling, from config.
+ * @param {(target: { filename: string, bytes: number, mime: string, finalUrl: string }) => void | Promise<void>} [options.checkTarget] -
+ *   the same policy hook `downloadTo` uses, run before anything is written.
+ * @param {boolean} [options.allowLocal] - tests only.
+ * @param {number} [options.now] - tests only.
+ * @returns {Promise<{ path: string, bytes: number, sha256: string, mime: string, finalUrl: string }>} the file.
+ */
+export async function savePageSessionBytes(root, options) {
+  const configured = Number.isInteger(options.maxBytes) && options.maxBytes > 0 ? options.maxBytes : MAX_BYTES
+  const limit = Math.min(configured, PAGE_SESSION_MAX_BYTES)
+  const parsed = assertDownloadable(options.url, { allowLocal: options.allowLocal === true })
+  const body = options.body
+  if (!Buffer.isBuffer(body)) {
+    throw new DownloadError('validate', 'the page result did not carry any bytes to save', { url: parsed.toString() })
+  }
+  if (body.byteLength === 0) {
+    throw new DownloadError('http', 'the page received an empty body instead of a file', { url: parsed.toString() })
+  }
+  if (body.byteLength > limit) {
+    throw new DownloadError('too_large', `the file is ${body.byteLength} bytes, over the ${limit}-byte page-session limit`, {
+      url: parsed.toString(),
+      bytes: body.byteLength,
+    })
+  }
+  // A page could hand back a different length than it announced (or a stale
+  // blob); refusing here keeps "the file the model got" honest.
+  const reported = Number(options.reportedBytes)
+  if (Number.isFinite(reported) && reported > 0 && reported !== body.byteLength) {
+    throw new DownloadError(
+      'validate',
+      `the page said ${reported} bytes but sent ${body.byteLength}; nothing was saved because the file is not what the page described`,
+      { url: parsed.toString() },
+    )
+  }
+
+  const finalUrl = typeof options.finalUrl === 'string' && options.finalUrl !== '' ? options.finalUrl : parsed.toString()
+  const mime = String(options.mime ?? '').split(';')[0].trim().toLowerCase()
+  // Same wall check as the host fetch: a login page returning 200 for a .pdf is
+  // the most likely failure behind a session, so name it instead of saving it.
+  const wantedExtension = documentExtensionOf(finalUrl)
+  if ((mime === 'text/html' || mime === 'application/xhtml+xml') && DOCUMENT_EXTENSIONS.has(wantedExtension)) {
+    throw new DownloadError(
+      'http',
+      `the page session got an HTML page instead of ${wantedExtension} (a wall or a login page, not the file)`,
+      { url: finalUrl, mime },
+    )
+  }
+
+  const filename = pickFilename({
+    url: finalUrl,
+    disposition: options.disposition,
+    contentType: mime,
+    wanted: options.filename,
+    timestamp: options.now ?? Date.now(),
+  })
   if (typeof options.checkTarget === 'function') {
     await options.checkTarget({ filename, bytes: body.byteLength, mime, finalUrl })
   }

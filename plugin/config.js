@@ -42,6 +42,9 @@ export const DEFAULTS = Object.freeze({
     maxBytes: 50 * 1024 * 1024,
     // Extra extensions to refuse on top of `policy.js`'s built-in deny list.
     extraBlockedExtensions: Object.freeze([]),
+    // TICKET-065: read a file with the page's own cookies. Off by default —
+    // the host has no cookies, and borrowing the session is the user's call.
+    pageSession: false,
   }),
   sessions: Object.freeze({
     // Empty = every session may drive the browser (the shipped default).
@@ -191,6 +194,7 @@ export function normalizeConfig(config = {}) {
       dir: text(downloads.dir, DEFAULTS.downloads.dir, 'downloads.dir'),
       maxBytes: natural(downloads.maxBytes, DEFAULTS.downloads.maxBytes, 'downloads.maxBytes'),
       extraBlockedExtensions: texts(downloads.extraBlockedExtensions, [...DEFAULTS.downloads.extraBlockedExtensions], 'downloads.extraBlockedExtensions'),
+      pageSession: flag(readField(downloads.pageSession, DEFAULTS.downloads.pageSession), DEFAULTS.downloads.pageSession, 'downloads.pageSession'),
     },
     static: {
       maxBytes: natural(site.maxBytes, DEFAULTS.static.maxBytes, 'static.maxBytes'),

@@ -71,6 +71,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
       dir: downloads
       maxBytes: 52428800
       extraBlockedExtensions: []
+      pageSession: false
     static:
       maxBytes: 33554432
     sessions:
@@ -108,6 +109,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | `downloads.dir` | 字符串 | `downloads` | 改后重载 | 下载落盘目录（相对当前工作区） |
 | `downloads.maxBytes` | 整数 ≥ 1 | `52428800`（50 MiB） | 改后重载 | 单文件下载上限 |
 | `downloads.extraBlockedExtensions` | 字符串数组 | `[]` | 改后重载 | 追加禁止下载的扩展名（内置已拦 26 个可执行类扩展名，如 `exe` / `bat` / `ps1` / `lnk`） |
+| `downloads.pageSession` | boolean | `false` | 改后重载 | 允许 `browser_download({ withPageSession: true })` 借**当前面板页面的登录态**读取文件：字节由页面带 Cookie 取出、宿主只负责保存。只对同源文件或站点放行 CORS 的文件有效；默认关（是否让文件经过页面登录态是人的决定） |
 | `static.maxBytes` | 整数 ≥ 1 | `33554432`（32 MiB） | 改后重载 | 本地只读静态服务单文件上限（`browser_open({path})` 用） |
 | `sessions.allowlist` | 字符串数组 | `[]` | 改后重载 | 允许驱动浏览器的会话 id 列表；空 = 所有会话可用。名单外会话会被 guard 在工具执行前拦下（`session_not_allowed`） |
 | `searchFallback.enabled` | boolean | `false` | 即时 | 导航失败后的"同站候选"开关：`browser_open` 失败时多搜一次，把同站链接附在错误里。**默认关**，见下方计费提示 |
@@ -142,8 +144,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 | 档位 | 行为 |
 |---|---|
-| `auto`（默认） | 只有需要页面的动作（`open`/`snapshot`/`click`/`type`/`press`/`scroll`/`hover`/`eval`/`zoom`/`screenshot`）才把面板展开，且**只在这个会话还没有活面板时展开一次**，之后不动布局（你收起侧栏就保持收起）；`browser_download` 不会打开面板 |
-| `always` | 每次动作都把面板带到前台，方便你全程盯着看（`browser_download` 仍不点亮，它在后台跑，点亮也看不到过程） |
+| `auto`（默认） | 只有需要页面的动作（`open`/`snapshot`/`click`/`type`/`press`/`scroll`/`hover`/`eval`/`zoom`/`screenshot`）才把面板展开，且**只在这个会话还没有活面板时展开一次**，之后不动布局（你收起侧栏就保持收起）；普通 `browser_download` 不会打开面板，`withPageSession: true` 例外——它要借面板页面的登录态 |
+| `always` | 每次动作都把面板带到前台，方便你全程盯着看（普通 `browser_download` 仍不点亮，它在后台跑，点亮也看不到过程） |
 | `manual` | Agent 不替你开面板：没打开就直接报错并说明档位，适合"我要自己先开、你先别动" |
 
 右栏没显示时面板标签拿不到页面（DSH 侧栏的结构限制），所以"后台静默跑一个看不见的浏览器"不存在；`manual` 只是把这个失败提前并说清楚。
@@ -196,7 +198,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 |---|---|---|
 | 行为 | `activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing` | 立即生效，不用重启 |
 | 预算 | `limits.navigationTimeoutMs`、`limits.snapshotMaxChars`、`limits.evalMaxChars` | 插件重新加载一次（约 1–2 s，面板自动重连） |
-| 下载 | `downloads.dir`、`downloads.maxBytes`、`downloads.extraBlockedExtensions` | 同上 |
+| 下载 | `downloads.dir`、`downloads.maxBytes`、`downloads.extraBlockedExtensions`、`downloads.pageSession` | 同上 |
 | 搜索兜底 | `searchFallback.enabled`、`searchFallback.maxResults` | 同上 |
 | 会话白名单 | `sessions.allowlist` | 同上 |
 | 本地文件服务 | `static.maxBytes` | 同上 |
@@ -227,7 +229,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | `browser_press` | 按一个键或组合键；`Alt+Left` / `Alt+Right` / `F5` 会走面板的导航动作 |
 | `browser_upload` | 把工作区里的文件放进页面的 `<input type=file>`（`ref` / `loc` / `selector` 定位）。单 input 用 `files`；多个 input 用 `fields`（每项自带地址与 `files`，最多 10 个输入 / 20 个文件），整批只弹一次确认。单文件 2 MiB、单 input 合计 4 MiB、批量合计 8 MiB，路径出工作区会被拒（`upload_rejected`） |
 | `browser_eval` | 在页面里求值（不够用时才用，永远不要用它绕过登录或验证）；可用 `evalEnabled: false` 整体关掉 |
-| `browser_download` | 把一个或多个附件（PDF/Word/Excel/zip）下到工作区 `downloads/`，返回路径、字节数与 sha256；单文件用 `url`，多个用 `urls`（最多 10 个，整批先校验、一次确认、逐项结果）。重名自动加 `-1`，不覆盖旧文件；可执行类扩展名会被拒（`download_rejected`） |
+| `browser_download` | 把一个或多个附件（PDF/Word/Excel/zip）下到工作区 `downloads/`，返回路径、字节数与 sha256；单文件用 `url`，多个用 `urls`（最多 10 个，整批先校验、一次确认、逐项结果）。重名自动加 `-1`，不覆盖旧文件；可执行类扩展名会被拒（`download_rejected`）。默认在宿主侧 `fetch`（不带页面 Cookie）；需要登录态时传 `withPageSession: true`（须先开启 `downloads.pageSession`，回执标 `via: "page-session"`） |
 | `browser_timeline` | 回读这台宿主上最近执行过的动作（工具、成败/错误码、参数摘要、截图与下载的文件路径），纯读、零审批，面板关着也能查；最多 200 条，插件重载清空 |
 | `browser_files` | 列出工作区里这台宿主写下的文件（`screenshots/` 截图与下载目录），可按 `kind` / 路径子串 / `since` 过滤，附带大小与时间；纯读、零审批，面板关着、DSH 重启后仍然能查 |
 
@@ -293,7 +295,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | 工具报 `bridge_timeout` | 面板那一半没连上宿主桥：刚装完/刚重载的几秒内，或宿主发现路由还没就绪 | 等几秒重试；仍不行看 `plugin_manager list_plugins` 的 `fiberPhase`，并把面板页签打开（1.3.7 起发现路由会等 web server 就绪再注册） |
 | `browser_eval` 报 `eval_disabled` | 配置里 `evalEnabled: false` | 需要时改回 true（即时生效） |
 | 下载报 `download_rejected` | 扩展名在黑名单或超过 `downloads.maxBytes` | 确认文件类型；必要时调 `extraBlockedExtensions` / `maxBytes`（改后重载） |
-| 下载拿到的是登录页而不是文件 | `browser_download` 走 host 侧 `fetch`，**不带页面 Cookie** | 登录态才可下的链接，请在面板里点（或让用户手动保存） |
+| 下载拿到的是登录页而不是文件 | 普通 `browser_download` 走 host 侧 `fetch`，**不带页面 Cookie** | 需要登录态的链接：开启 `downloads.pageSession`，在面板里登录该站点后传 `withPageSession: true`（只对同源或站点放行 CORS 的文件有效，CSP 也可能拦；不行就请用户手动保存） |
 | 端口占用 / 双实例冲突 | 显式把 `bridge.port` 设成了固定值 | 改回 `0`（系统分配）；静态服务一直是随机的 |
 | 外部 curl 打面板通道返回 403 | 正常：通道要 Host 校验 + 每进程令牌 | 无需处理；令牌只经宿主发现路由下发给面板 |
 | 重新登录 | 重启 DSH 后 cookie 丢失 / 换机器 / 站点主动过期 | 在面板里重新登录一次，本次进程内后续复用 |
@@ -307,7 +309,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 - 密码框内容永不进入对话；本地服务只监听 `127.0.0.1`，只读，仅当前工作区，且需要每进程令牌。
 - 相位（接管/验证）存在内存里，重装插件或重启 DSH 后回到空闲。
 - `browser_click({ selector })` 会挑一个**真的能点到**采样点；整块被盖住的控件（例如只露几像素的叠卡）不猜，直接报 `occluded` 并给出遮挡者名字。这类控件先用 `browser_hover` 让它展开，再点里面的按钮。
-- `browser_download` 走 host 侧 `fetch`，**不带页面 Cookie**：需要登录态才能下载的链接会拿到登录页而不是文件（结果里的 `mime` / `finalUrl` 能看出来）。
+- `browser_download` 默认走 host 侧 `fetch`，**不带页面 Cookie**：需要登录态才能下载的链接会拿到登录页而不是文件（结果里的 `mime` / `finalUrl` 能看出来）。开启 `downloads.pageSession` 后可用 `withPageSession: true` 让面板页面带自己的 Cookie 读取（只对同源或站点放行 CORS 的文件有效，CSP 可能拦；命中登录页会被识别成 `text/html` 并拒绝；回执 `via: "page-session"`）。
 - "点了"不等于"页面动了"：会触发导航的点击（`target=_blank`、表单提交）在按下后比对 URL；没动就回 `navigated: false` 并说明可能被页面脚本接走了——这时别把"点到了"当成"成功了"。
 - 页面把控件标成 disabled 用的往往是 class（`layui-disabled` 之类），不是 `disabled` 属性：这类点击照发，结果里会带 `Heads up: its class list says …`。
 - **附件链接是黑洞**：`target=_blank` 的 PDF/DOC 附件点了既不导航也不落盘（Electron 当下载处理，本插件没有下载处理器）。附件一律用 `browser_download({ url })`。

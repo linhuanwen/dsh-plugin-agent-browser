@@ -152,7 +152,7 @@ headless、远程控制、多浏览器后端、CDP 第二后端、跨 harness CL
 | U4 | 上传的 actionClass 与大小上限 | 涉及不可逆写与路径策略 | 阶段 B B1 前单独 ticket |
 | U5 | 多标签下的「可见性」判定（后台标签是否算用户能看见） | 影响审批与截图语义 | 阶段 B B1 前单独 ticket |
 | U6 | 白屏根因是否与面板/确认条渲染有关 | 决定 A1 修法 | TICKET-040 |
-| U7 | 带 Cookie 下载通道的可行路径 | 决定实现形态 | TICKET-063 探针已出结论（2026-11-28）：页面会话 fetch 可行但受 CORS/CSP/结果上限约束；宿主 `session.fetch` 未暴露，需宿主开口。见 `docs/research/2026-11-28-cookie-download-probe.md` |
+| U7 | 带 Cookie 下载通道的可行路径 | 决定实现形态 | TICKET-063 探针已出结论（2026-11-28）：页面会话 fetch 可行但受 CORS/CSP/结果上限约束；宿主 `session.fetch` 未暴露，需宿主开口。见 `docs/research/2026-11-28-cookie-download-probe.md`；TICKET-065 已实现（1.5.30，默认关）：`browser_download({ withPageSession: true })` 借面板页面登录态读一次文件，宿主重算 sha 并校验后写盘，见 `docs/tickets/065-page-session-download.md` |
 
 ## 8. 验收标准（本规格自身的验收）
 

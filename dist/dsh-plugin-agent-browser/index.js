@@ -93,6 +93,9 @@ export const Config = z.object({
     extraBlockedExtensions: z.array(z.string())
       .default([])
       .description('Extra file extensions to refuse on top of the built-in list (executables are already refused).'),
+    pageSession: z.boolean()
+      .default(DEFAULTS.downloads.pageSession)
+      .description('Allow browser_download({ withPageSession: true }) to read a file with the panel page’s login cookies. Off by default: the bytes come from the page, not the host.'),
   })
     .default({})
     .description('browser_download target, size ceiling and extra extension denials.'),

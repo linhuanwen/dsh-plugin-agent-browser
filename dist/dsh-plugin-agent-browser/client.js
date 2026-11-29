@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 68
+    const CLIENT_REV = 69
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -903,6 +903,20 @@ window.__ModuleLoader__.load({
           result = await guest.act('upload', command.params)
         } else if (command.type === 'eval') {
           result = await guest.eval(command.params)
+        } else if (command.type === 'pageDownload') {
+          // TICKET-065: the page fetches the file with the session's cookies and
+          // hands back base64; the host writes it. The long budget is transfer
+          // time, not round-trip time, and the answer is a JSON string the page
+          // built for us.
+          const params = command.params ?? {}
+          const source = typeof params.source === 'string' ? params.source : ''
+          if (source === '') throw new Error('the page-session download source was not delivered')
+          const timeout = Number.isFinite(params.timeoutMs) ? params.timeoutMs : 60_000
+          result = await withTimeout(
+            guest.evaluate(`(${source})(${JSON.stringify({ url: params.url, maxBytes: params.maxBytes })})`),
+            timeout,
+            'the page did not finish reading the file',
+          )
         } else {
           throw new Error(`unknown command type "${command.type}"`)
         }

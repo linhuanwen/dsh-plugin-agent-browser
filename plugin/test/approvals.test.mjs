@@ -129,6 +129,17 @@ test('the prompt text is one readable sentence per class', () => {
   assert.equal(summarize('submit', 'https://example.com', { name: '提交订单' }), '在 example.com 点击「提交订单」提交表单')
   assert.equal(summarize('submit', 'https://example.com'), '在 example.com 点击提交表单')
   assert.equal(summarize('download', 'https://example.com'), '从 example.com 下载文件')
+  // TICKET-065: borrowing the page's session must be said out loud, not hidden
+  // behind the same sentence as a plain host download.
+  assert.equal(
+    summarize('download', 'https://example.com', { pageSession: true }),
+    '用当前页面的登录态从 example.com 读取并保存文件',
+  )
+  assert.equal(
+    summarize('download', 'https://example.com', { pageSession: true, count: 3 }),
+    '用当前页面的登录态从 example.com 读取并保存 3 个文件',
+  )
+  assert.equal(summarize('download', 'https://example.com', { count: 2 }), '从 example.com 下载 2 个文件')
   assert.equal(summarize('eval', 'https://example.com'), '在 example.com 执行页面脚本')
   assert.equal(summarize('drag', 'https://example.com', { name: '音量滑块' }), '在 example.com 拖拽「音量滑块」')
   assert.equal(summarize('drag', 'https://example.com'), '在 example.com 拖拽')

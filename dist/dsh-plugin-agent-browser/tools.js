@@ -23,7 +23,7 @@ import {
 } from './approvals.js'
 import { currentTab, short, withTab } from './bridge.js'
 import { readField } from './config.js'
-import { assertDownloadable, DownloadError, downloadTo } from './downloads.js'
+import { assertDownloadable, DownloadError, downloadTo, PAGE_SESSION_MAX_BYTES, savePageSessionBytes } from './downloads.js'
 import { AgentBrowserError, isAgentBrowserError } from './errors.js'
 import { classifyNavigationFailure, navigationFailureText } from './navigation.js'
 import { createPolicy } from './policy.js'
@@ -1429,6 +1429,20 @@ export function feedbackSource() {
 }
 
 /**
+ * Source of the in-page session download (TICKET-065).
+ *
+ * `browser_download({ withPageSession: true })` asks the *page* to fetch, because
+ * only the page carries the user's cookies for the site (the host's `fetch` has
+ * none). The bytes come back through a bridge command and the host writes them;
+ * the source travels with the command like `actions.js`, so the page half and
+ * the host half cannot drift.
+ * @returns {string} the source of `dshPageDownload`.
+ */
+export function pageDownloadSource() {
+  return readFileSync(new URL('./inject/pagedownload.js', import.meta.url), 'utf8')
+}
+
+/**
  * `browser_pick` — ask the person in front of the panel to point at the page.
  *
  * Two modes. `element` (default) asks them to click one element — the fast,
@@ -2673,6 +2687,14 @@ const UPLOAD_BATCH_MAX_FILES = 20
 const UPLOAD_BATCH_MAX_TOTAL_BYTES = 8 * 1024 * 1024
 /** TICKET-061: one approval can cover this many urls. */
 const DOWNLOAD_MAX_URLS = 10
+/**
+ * TICKET-065: how long the panel may spend on one page-session file.
+ *
+ * This is transfer time, not a round trip: the page runs `fetch` with the user's
+ * cookies, and the bridge budget has to outlast a slow site (the default 20 s is
+ * for commands that answer in milliseconds).
+ */
+const PAGE_DOWNLOAD_TIMEOUT_MS = 60_000
 /** Extension → MIME. Anything unknown is `application/octet-stream`. */
 const UPLOAD_TYPES = Object.freeze({
   '.txt': 'text/plain',
@@ -3599,8 +3621,10 @@ function relativeFrom(root, absolute) {
  * and the card should still render what happened.
  * @param {import('cordis').Context} ctx - host context, for `workingDirectory`.
  * @param {{ requestApproval?: Function }} gate - the gated bridge, for the first-touch permission check.
- * @param {{ dir?: string, maxBytes?: number, rules?: ReturnType<typeof createPolicy>, downloadTo?: Function }} [options] - target directory and size
- *   ceiling, plus the policy object, from config (`downloads.dir` / `downloads.maxBytes`); `downloadTo` is a test seam.
+ * @param {{ dir?: string, maxBytes?: number, pageSessionAllowed?: boolean, rules?: ReturnType<typeof createPolicy>, downloadTo?: Function, pageDownload?: Function }} [options] - target directory and size
+ *   ceiling, plus the policy object, from config (`downloads.dir` / `downloads.maxBytes`);
+ *   `pageSessionAllowed` is `downloads.pageSession` (TICKET-065). `downloadTo` and
+ *   `pageDownload` are test seams for the host fetch and the bridge command.
  */
 
 export function browserDownloadTool(ctx, gate, options = {}) {
@@ -3608,6 +3632,84 @@ export function browserDownloadTool(ctx, gate, options = {}) {
   const maxBytes = Number.isInteger(options.maxBytes) && options.maxBytes > 0 ? options.maxBytes : undefined
   const rules = options.rules ?? createPolicy()
   const fetchOne = typeof options.downloadTo === 'function' ? options.downloadTo : downloadTo
+  // TICKET-065: a page-session file is capped twice — by the operator's
+  // `downloads.maxBytes` and by the bridge-friendly page-transfer ceiling.
+  const pageSessionAllowed = options.pageSessionAllowed === true
+  const pageLimit = Math.min(maxBytes ?? PAGE_SESSION_MAX_BYTES, PAGE_SESSION_MAX_BYTES)
+
+  /**
+   * Read one file with the page's own session (TICKET-065).
+   *
+   * The panel fetches (it is the only half with cookies), the host validates and
+   * writes what arrived. Every refusal names a stage the model can act on:
+   * signed out, blocked by CORS/CSP, too large, or the panel could not answer.
+   */
+  const pageDownloadOne = async (sessionId, root, item, tab) => {
+    const request = typeof options.pageDownload === 'function'
+      ? options.pageDownload
+      : (params) => gate.request(sessionId, 'pageDownload', params, PAGE_DOWNLOAD_TIMEOUT_MS)
+    let answer
+    try {
+      answer = await request({
+        url: item.url,
+        maxBytes: pageLimit,
+        ...(tab === '' ? {} : { tab }),
+        source: pageDownloadSource(),
+      })
+    } catch (error) {
+      // A bridge refusal (timeout, cancel, needs_human, panel gone) means the
+      // panel could not even finish asking the page: nothing was saved.
+      throw new DownloadError('connect', `the panel could not finish the page-session download: ${error?.message ?? error}`)
+    }
+    if (answer === null || typeof answer !== 'object') {
+      throw new DownloadError('connect', 'the page-session download returned no answer')
+    }
+    if (answer.ok !== true) {
+      const stage = String(answer.stage ?? '')
+      if (stage === 'http') {
+        const status = Number(answer.status)
+        if (status === 401 || status === 403) {
+          throw new DownloadError(
+            'http',
+            `the page session is not signed in for this file (the server answered ${status}). Sign in inside the panel, then retry.`,
+            { status },
+          )
+        }
+        throw new DownloadError('http', `the server answered ${Number.isFinite(status) ? status : 'an error'} for this file`, { status })
+      }
+      if (stage === 'too_large') {
+        const bytes = Number(answer.bytes)
+        throw new DownloadError(
+          'too_large',
+          `the file is ${Number.isFinite(bytes) && bytes > 0 ? `${bytes} bytes` : 'larger than allowed'}, over the ${pageLimit}-byte page-session limit`,
+          { bytes },
+        )
+      }
+      const detail = typeof answer.message === 'string' && answer.message !== '' ? `: ${answer.message}` : ''
+      throw new DownloadError(
+        'connect',
+        `the page could not read the file${detail}. A page-session download only works for same-origin files, or sites that allow CORS for this page; a CSP connect-src can also block it.`,
+      )
+    }
+    const base64 = typeof answer.base64 === 'string' ? answer.base64 : ''
+    if (base64 === '' && Number(answer.bytes) > 0) {
+      throw new DownloadError('validate', 'the page read the file but sent no bytes')
+    }
+    const body = Buffer.from(base64, 'base64')
+    const saved = await savePageSessionBytes(root, {
+      url: item.url,
+      body,
+      ...(typeof answer.finalUrl === 'string' && answer.finalUrl !== '' ? { finalUrl: answer.finalUrl } : {}),
+      ...(typeof answer.mime === 'string' && answer.mime !== '' ? { mime: answer.mime } : {}),
+      ...(typeof answer.disposition === 'string' && answer.disposition !== '' ? { disposition: answer.disposition } : {}),
+      ...(Number.isFinite(Number(answer.bytes)) && Number(answer.bytes) > 0 ? { reportedBytes: Number(answer.bytes) } : {}),
+      ...(item.filename === undefined ? {} : { filename: item.filename }),
+      dir,
+      ...(maxBytes === undefined ? {} : { maxBytes }),
+      checkTarget: ({ filename, bytes }) => rules.checkDownload(filename, bytes),
+    })
+    return { ...saved, via: 'page-session' }
+  }
   const single = {
     type: 'object',
     properties: {
@@ -3617,6 +3719,7 @@ export function browserDownloadTool(ctx, gate, options = {}) {
       mime: { type: 'string' },
       finalUrl: { type: 'string' },
       url: { type: 'string' },
+      via: { type: 'string' },
     },
   }
   const failure = {
@@ -3639,7 +3742,11 @@ export function browserDownloadTool(ctx, gate, options = {}) {
       + 'the whole batch is checked before the single approval, and one failure does not drop the files that worked. '
       + 'Use this for attachments instead of opening them: a PDF opened in the panel only gives you a stub tree. '
       + 'If the result is `download_failed`, tell the user the download failed and why. Never describe the contents '
-      + 'of a file you did not receive.',
+      + 'of a file you did not receive. '
+      + 'For a file only a signed-in page can see, pass `withPageSession: true`: the panel page fetches it with its '
+      + 'own cookies and the host saves the bytes. It is off unless the user enabled `downloads.pageSession`, only '
+      + 'works for same-origin files or sites that allow CORS for that page (a CSP can block it), and the receipt '
+      + 'says `via: "page-session"`.',
     parameters: {
       type: 'object',
       properties: {
@@ -3675,6 +3782,19 @@ export function browserDownloadTool(ctx, gate, options = {}) {
           },
           description: 'Download several files in one call (at most 10). Exactly one of url / urls.',
         },
+        withPageSession: {
+          type: 'boolean',
+          description:
+            'Read the file with the panel page’s login cookies (TICKET-065). Off by default and only available when '
+            + 'the user enabled `downloads.pageSession`; needs the page to be the same origin as the file, or the site '
+            + 'to allow CORS for the page. `download_failed` with stage `disabled` means the setting is off.',
+        },
+        tab: {
+          type: 'string',
+          description:
+            'With `withPageSession`: which tab’s page session to use, as an id from `browser_tabs { action: "list" }`. '
+            + 'Omit it to use the active tab.',
+        },
       },
       additionalProperties: false,
     },
@@ -3687,6 +3807,7 @@ export function browserDownloadTool(ctx, gate, options = {}) {
           sha256: { type: 'string' },
           mime: { type: 'string' },
           finalUrl: { type: 'string' },
+          via: { type: 'string' },
           effect: { type: 'string', enum: ['none', 'committed', 'unknown'] },
           files: { type: 'array', items: single },
           failures: { type: 'array', items: failure },
@@ -3730,7 +3851,8 @@ export function browserDownloadTool(ctx, gate, options = {}) {
         }
         return [{
           type: 'text',
-          text: `Saved ${String(value?.path)} (${String(value?.bytes)} bytes, sha256 ${String(value?.sha256)})`,
+          text: `Saved ${String(value?.path)} (${String(value?.bytes)} bytes, sha256 ${String(value?.sha256)})`
+            + (value?.via === 'page-session' ? ' from the page session' : ''),
         }]
       },
       /** Card data for the downloaded-file row (TICKET-023). */
@@ -3826,36 +3948,80 @@ export function browserDownloadTool(ctx, gate, options = {}) {
         })
       }
       const root = await workspaceOf(ctx, exec)
+      // TICKET-065: reading with the page's cookies is the user's decision, not
+      // the model's. The tool can ask for it, but only a profile that turned
+      // `downloads.pageSession` on may actually borrow the session.
+      const withPageSession = args?.withPageSession === true
+      if (withPageSession === true && pageSessionAllowed === false) {
+        return {
+          download_failed: {
+            code: 'download_rejected',
+            stage: 'disabled',
+            reason: 'page-session downloads are off. The user can enable them in settings (downloads.pageSession), '
+              + 'or this call can stay a plain download, which carries no cookies.',
+            url: items[0].url,
+          },
+          effect: 'none',
+        }
+      }
+      const tab = typeof args?.tab === 'string' ? args.tab.trim() : ''
+      if (withPageSession === true && batch === false) {
+        // A plain single download is validated after the prompt; a page session
+        // is worth validating now, because a bad URL would otherwise fetch
+        // nothing and still interrupt the user with a question.
+        try {
+          assertDownloadable(items[0].url)
+        } catch (error) {
+          return {
+            download_failed: {
+              code: 'download_rejected',
+              stage: error instanceof DownloadError ? error.stage : 'validate',
+              reason: error instanceof Error ? error.message : String(error),
+              url: items[0].url,
+            },
+            effect: 'none',
+          }
+        }
+      }
       // A download is a write against the site even though the page never sees
       // it, so it takes the same first-touch question as `type` and `submit`.
       // Running it before the fetch is what makes "nothing was sent" true.
       // One prompt covers a whole batch; the target carries the count so the
       // bar can say "下载 3 个文件" instead of hiding the size of the ask.
+      // A page-session file says so in the same line: borrowing the user's
+      // cookies is a bigger ask than a cookie-less fetch (TICKET-065).
+      const approvalTarget = {
+        ...(batch ? { count: items.length, urls: items.map((item) => item.url) } : {}),
+        ...(withPageSession === true ? { pageSession: true } : {}),
+      }
       await gate?.requestApproval?.(sessionId, {
         actionClass: 'download',
         url: items[0].url,
-        ...(batch ? { target: { count: items.length, urls: items.map((item) => item.url) } } : {}),
+        ...(Object.keys(approvalTarget).length === 0 ? {} : { target: approvalTarget }),
       })
       const files = []
       const failures = []
       for (const item of items) {
         try {
-          const downloaded = await fetchOne(root, {
-            url: item.url,
-            dir,
-            ...(maxBytes === undefined ? {} : { maxBytes }),
-            ...(item.filename === undefined ? {} : { filename: item.filename }),
-            ...(item.referer === undefined ? {} : { referer: item.referer }),
-            // The policy sees the final name and byte count, which is the only
-            // point where the extension blacklist and size ceiling are truthful.
-            checkTarget: ({ filename, bytes }) => rules.checkDownload(filename, bytes),
-          })
+          const downloaded = withPageSession === true
+            ? await pageDownloadOne(sessionId, root, item, tab)
+            : await fetchOne(root, {
+              url: item.url,
+              dir,
+              ...(maxBytes === undefined ? {} : { maxBytes }),
+              ...(item.filename === undefined ? {} : { filename: item.filename }),
+              ...(item.referer === undefined ? {} : { referer: item.referer }),
+              // The policy sees the final name and byte count, which is the only
+              // point where the extension blacklist and size ceiling are truthful.
+              checkTarget: ({ filename, bytes }) => rules.checkDownload(filename, bytes),
+            })
           files.push({
             path: String(downloaded?.path ?? ''),
             bytes: Number(downloaded?.bytes ?? 0),
             sha256: String(downloaded?.sha256 ?? ''),
             ...(typeof downloaded?.mime === 'string' && downloaded.mime !== '' ? { mime: downloaded.mime } : {}),
             ...(typeof downloaded?.finalUrl === 'string' && downloaded.finalUrl !== '' ? { finalUrl: downloaded.finalUrl } : {}),
+            ...(downloaded?.via === 'page-session' ? { via: 'page-session' } : {}),
             url: item.url,
           })
         } catch (error) {
@@ -4708,7 +4874,12 @@ export function createTools(ctx, bridge, sites, policy = {}) {
     browserPressTool(gate),
     browserUploadTool(ctx, gate),
     browserEvalTool(gate, { maxChars: limits.evalMaxChars, rules }),
-    browserDownloadTool(ctx, gate, { dir: downloads.dir, maxBytes: downloads.maxBytes, rules }),
+    browserDownloadTool(ctx, gate, {
+      dir: downloads.dir,
+      maxBytes: downloads.maxBytes,
+      pageSessionAllowed: downloads.pageSession === true,
+      rules,
+    }),
     browserTimelineTool(timeline),
     browserFilesTool(ctx, { downloadDir: downloads.dir }),
   ]

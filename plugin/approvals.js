@@ -217,6 +217,14 @@ export function summarize(actionClass, origin, target = null) {
   if (actionClass === 'submit') return `在 ${site} 点击${button}提交表单`
   if (actionClass === 'download') {
     const count = target !== null && typeof target === 'object' && Number.isInteger(target.count) ? target.count : 0
+    // TICKET-065: a page-session download reads with the user's cookies, which
+    // is a bigger ask than a plain fetch — say which one is about to happen.
+    const fromPage = target !== null && typeof target === 'object' && target.pageSession === true
+    if (fromPage) {
+      return count > 1
+        ? `用当前页面的登录态从 ${site} 读取并保存 ${count} 个文件`
+        : `用当前页面的登录态从 ${site} 读取并保存文件`
+    }
     return count > 1 ? `从 ${site} 下载 ${count} 个文件` : `从 ${site} 下载文件`
   }
   if (actionClass === 'eval') return `在 ${site} 执行页面脚本`

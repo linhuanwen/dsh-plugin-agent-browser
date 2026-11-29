@@ -53,6 +53,7 @@ const COPY = [
   'inject/pick.js',
   'inject/feedback.js',
   'inject/read.js',
+  'inject/pagedownload.js',
 ]
 
 /** Files that live only under dist/ and must already be there. */

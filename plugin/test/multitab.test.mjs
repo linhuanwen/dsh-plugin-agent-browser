@@ -49,6 +49,9 @@ const PAGE_TOOLS = [
   'browser_click', 'browser_drag', 'browser_fill', 'browser_scroll',
   'browser_hover', 'browser_zoom', 'browser_screenshot', 'browser_type',
   'browser_press', 'browser_upload', 'browser_eval',
+  // TICKET-065: `browser_download` names a tab too, because `withPageSession`
+  // reads the file with that tab's page session.
+  'browser_download',
 ]
 
 test('every page tool grows a `tab` parameter and non-page tools do not', () => {
@@ -62,7 +65,7 @@ test('every page tool grows a `tab` parameter and non-page tools do not', () => 
   }
   // browser_tabs has had its own `tab` parameter since 1.5.12 (switch/close);
   // the tools that have no business naming a webview must stay clean.
-  for (const name of ['browser_open', 'browser_download', 'browser_timeline', 'browser_files']) {
+  for (const name of ['browser_open', 'browser_timeline', 'browser_files']) {
     assert.equal(byName.get(name).parameters.properties?.tab, undefined, `${name} is not a page tool`)
   }
 })

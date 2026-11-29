@@ -106,8 +106,12 @@ const INPUT_TYPES = new Set(['open', 'click', 'drag', 'fill', 'scroll', 'hover',
  * refuses it under `taken_over` (the human already owns the panel) while
  * allowing it under `needs_human` (pointing at an element on a challenge page
  * is exactly when pointing helps).
+ *
+ * `pageDownload` (TICKET-065) reads a file with the page's cookies but changes
+ * nothing the page can observe: it is a read type, so a lost result is simply
+ * retryable (`bridge_timeout`) rather than `action_unknown`.
  */
-const READ_TYPES = new Set(['snapshot', 'inspect', 'wait', 'tabs', 'pick', 'read'])
+const READ_TYPES = new Set(['snapshot', 'inspect', 'wait', 'tabs', 'pick', 'read', 'pageDownload'])
 
 /**
  * Commands whose effect cannot be proven absent once the panel pulled them.

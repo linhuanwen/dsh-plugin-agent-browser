@@ -19,7 +19,7 @@ import { DEFAULT_ROUTING } from './config.js'
 import { ERROR_CODES, HARNESS_ERROR_BASE } from './errors.js'
 import { createPolicy } from './policy.js'
 import { StaticSites } from './static.js'
-import { createTools, feedbackSource, guardsSource, snapshotSource } from './tools.js'
+import { createTools, feedbackSource, guardsSource, pageDownloadSource, snapshotSource } from './tools.js'
 
 /** Bumped whenever the host half changes, so a reload can be told apart from a cache. */
 export const HOST_REV = 38
@@ -531,7 +531,7 @@ export function applyAgentBrowser(ctx, config = {}, overrides = {}) {
     // The panel may need page-side code outside a tool call (the digest it shows
     // the agent when the human hands control back). Serving it from here keeps a
     // single copy of each in-page script, owned by the half that also ships it.
-    sources: { snapshot: snapshotSource, guards: guardsSource, feedback: feedbackSource },
+    sources: { snapshot: snapshotSource, guards: guardsSource, feedback: feedbackSource, pageDownload: pageDownloadSource },
   })
   bridge.note(`host half applied (rev ${HOST_REV})`, { activation, config: configChannel !== null })
   // Published so the settings page's save failures can be told apart: a missing

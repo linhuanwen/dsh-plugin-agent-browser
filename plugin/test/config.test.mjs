@@ -19,7 +19,7 @@ test('an empty row resolves to the 1.1.x behaviour', () => {
   assert.deepEqual(settings, {
     bridge: { port: 0, requestTimeoutMs: 20_000 },
     limits: { navigationTimeoutMs: 45_000, snapshotMaxChars: 8000, evalMaxChars: 8000 },
-    downloads: { dir: 'downloads', maxBytes: 50 * 1024 * 1024, extraBlockedExtensions: [] },
+    downloads: { dir: 'downloads', maxBytes: 50 * 1024 * 1024, extraBlockedExtensions: [], pageSession: false },
     static: { maxBytes: 32 * 1024 * 1024 },
     sessions: { allowlist: [] },
     // TICKET-027: the search fallback ships off; a row without the group must
@@ -58,7 +58,7 @@ test('a partial group keeps the defaults for untouched keys', () => {
   })
   assert.deepEqual(settings.bridge, { port: 9001, requestTimeoutMs: 20_000 })
   assert.deepEqual(settings.limits, { navigationTimeoutMs: 45_000, snapshotMaxChars: 3000, evalMaxChars: 8000 })
-  assert.deepEqual(settings.downloads, { dir: 'files', maxBytes: 50 * 1024 * 1024, extraBlockedExtensions: [] })
+  assert.deepEqual(settings.downloads, { dir: 'files', maxBytes: 50 * 1024 * 1024, extraBlockedExtensions: [], pageSession: false })
   assert.equal(settings.static.maxBytes, 1024)
   assert.deepEqual(settings.sessions, { allowlist: [] })
   assert.deepEqual(settings.searchFallback, { enabled: false, maxResults: 5 })
@@ -130,7 +130,8 @@ test('a value of the wrong shape is refused, not coerced', () => {
     [{ static: { maxBytes: null } }, undefined],
     [{ feedback: { enabled: 'yes' } }, /feedback\.enabled/],
     [{ feedback: { durationMs: -1 } }, /feedback\.durationMs/],
-  [{ tabs: { parallel: 'yes' } }, /tabs\.parallel/],
+    [{ downloads: { pageSession: 'yes' } }, /downloads\.pageSession/],
+    [{ tabs: { parallel: 'yes' } }, /tabs\.parallel/],
     [{ feedback: { durationMs: 2.5 } }, /feedback\.durationMs/],
   ]
   for (const [row, pattern] of cases) {
@@ -140,6 +141,13 @@ test('a value of the wrong shape is refused, not coerced', () => {
     }
     assert.throws(() => normalizeConfig(row), pattern, `row ${JSON.stringify(row)}`)
   }
+})
+
+test('TICKET-065 group: page-session downloads ship off and can be switched on', () => {
+  assert.equal(normalizeConfig().downloads.pageSession, false)
+  assert.equal(normalizeConfig({ downloads: { pageSession: true } }).downloads.pageSession, true)
+  assert.equal(normalizeConfig({ downloads: { pageSession: { get: () => true } } }).downloads.pageSession, true)
+  assert.equal(normalizeConfig({ downloads: null }).downloads.pageSession, false)
 })
 
 test('TICKET-055 group: in-page feedback defaults on and clamps its duration', () => {
