@@ -282,7 +282,7 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 plugin/         插件源码 —— 20 个工具、快照引擎、桥、守卫、注入脚本，以及 20 余个单测
 dist/           打包产物 —— 可安装的 tgz、装机版 README、cordis.patch.yml
 demo/           本地测试夹具 —— V2/V3/V4 直接跑的那几个文件
-tools/          工程工具 —— pack（打包）、check-docs（文档一致性）、testsite（本地测试站）、case-run（案例探针与夹具）
+tools/          工程工具 —— pack（打包）、check-docs（文档一致性）、audit（全项目可靠性审计）、testsite（本地测试站）、case-run（案例探针与夹具）
 docs/           全部文档 —— design / spec / decisions / cases / tickets / release / assets
 screenshots/    运行截图 —— 案例证据与复跑留档
 ```
@@ -291,14 +291,14 @@ screenshots/    运行截图 —— 案例证据与复跑留档
 
 | 文档 | 内容 |
 |---|---|
-| [用户手册](dist/dsh-plugin-agent-browser/README.md) | 安装 / 升级 / 卸载、全部配置字段、16 个工具、故障排查 |
+| [用户手册](dist/dsh-plugin-agent-browser/README.md) | 安装 / 升级 / 卸载、全部配置字段、20 个工具、故障排查 |
 | [与内置联网工具的分工](docs/design/web-tools-and-agent-browser.md) | 三层能力对比、`search → fetch → open` 判据、计费风险 |
 | [为什么不复用官方浏览器工具](docs/design/browser-use-contract.md) | 48 行互斥锁、MCP provider、三条路线对比 |
 | [技术规格](docs/spec/001-agent-browser-plugin-spec.md) | 工具契约、状态机、快照格式、安全边界 |
 | [官方对齐规格](docs/spec/002-official-alignment-spec.md) | B1–B11 / M1–M5 / U1–U7 与版本线 1.1.0–1.4.3 |
 | [决策记录](docs/decisions/README.md) | 10 篇：通道选型、为什么不用 CDP、动态端口与令牌、首次写动作确认…… |
 | [取证与验收](docs/cases) | 探针结果、快照引擎、接管、打包、spec 审计、五套案例集（含首写确认 F1–F12） |
-| [ticket 列表](docs/tickets) | 47 张，含失败模式与验收证据 |
+| [ticket 列表](docs/tickets) | 68 张，含失败模式与验收证据（索引见 `docs/README.md`） |
 | [发布说明](docs/release/release-notes-1.5.md) | 1.5.x 产物、行为变化、未验证项、回滚 |
 | [工作区日志](PROGRESS.md) | 开发期进度、踩坑、下一步 |
 
@@ -315,6 +315,9 @@ node tools/pack.mjs
 
 # 文档 ↔ 代码一致性（配置字段 / 工具名 / 示例 YAML / 决策索引 / B11 引用）
 node tools/check-docs.mjs
+
+# 全项目可靠性审计（版本/产物 sha/代码-产物一致/文档索引/坏链接/数量/门禁/卫生）
+node tools/audit.mjs
 ```
 
 `docs/assets/hero.svg` 是手写的示意图；`docs/assets/` 里另有几张真实运行截图，`python tools/make-readme-assets.py` 可以从截图重新生成（Pillow，可选）。

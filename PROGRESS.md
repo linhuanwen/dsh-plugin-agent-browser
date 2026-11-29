@@ -348,3 +348,5 @@ docs/tickets/
 - 进度（2026-11-29，傍晚）：**1.5 线结项 + 全线回归完成**——`docs/release/1.5-final-report.md`（能力矩阵 20 工具 / 21 错误码 / 26 配置 / 517 例、边界与已知风险、证据索引、版本产物表、回归结果）；回归自动化四项全绿（517/517、七项门禁、plugin↔dist 25 文件 sha 一致、1.5.32 tgz 413,431 B / `099b2347…` 与发布记录一致），真机冒烟 open/snapshot/顶层 click/read 正文与表格/wait/tabs/timeline/files 通过；**发现并记录 R1**：窄面板或多次缩放后同源帧内点击可能偏移（老标签页静默失败、新开标签页恢复，根因未定位，建议下一轮开 TICKET-068 带运行时诊断修复）。下一步候选已整理为讨论稿 `docs/spec/005-next-capability-candidates.md`（12 个候选 + 推荐排序 + 待拍板问题）。
 
 - 进度（2026-11-29，深夜）：**R1 修复（TICKET-068，1.5.33）**——`setZoom` 等待异步 `setZoomFactor` 并读回实际因子，`dipScale`/导航后同步，`browser_zoom` 回执带 `actual`；真机 0.6–1.3 各种缩放下帧内点击全部命中（`docs/cases/041`），单测 521/521。至此 1.5 线的回归问题清零；下一步按用户要求做全项目整理与文档/可靠性核查。
+
+- 进度（2026-11-29，收尾整理）：**全项目整理与可靠性加固**——新增 `tools/audit.mjs`（一条命令核对版本 badge/install 示例/release notes 版本一致、最新 tgz 体积与 sha256 对账、`plugin/` 与 `dist/` 同名 25 个文件逐字节一致、137 篇文档索引覆盖、43 条相对链接可解析、工单 68/案例 41/决策 10/test 48 的数量对账、check-docs 七项与 521 例单测复跑、dist/package.json 无 BOM）；修掉 README 里三处陈旧数字（16→20 个工具、47→68 张工单、用户手册 14→20 个工具）与 docs 索引的缺口（cases 001–009 区间行、tickets 全量分段索引）；`node tools/audit.mjs` 现为 18 项全绿，作为发布前最后一道自查。

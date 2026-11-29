@@ -1,6 +1,8 @@
 # 文档索引
 
-这个目录放的是「写下来的东西」。产品代码在 `plugin/`、`dist/`，工程工具在 `tools/`，跑出来的截图在 `screenshots/`。
+这个目录放的是「写下来的东西」。产品代码在 `plugin/`、`dist/`，工程工具在 `tools/`（打包 `pack`、文档一致性 `check-docs`、全项目可靠性审计 `audit`），跑出来的截图在 `screenshots/`。
+
+> 文档/产物是否互相对得上，不用人肉核对：`node tools/audit.mjs` 一条命令检查版本号、tgz 体积与 sha256、代码-产物逐字节一致、文档索引覆盖、坏链接、工单/案例/单测数量、七项门禁与包卫生。
 
 ## design/ —— 设计判断
 
@@ -43,24 +45,24 @@
 | [021-browser-upload-cases.md](cases/021-browser-upload-cases.md) | `browser_upload` 真机：单文件/多文件、单文件 input 拒绝列表、越界与非 file input 拒绝、拒绝确认零副作用；三个验收期发现 |
 | [022-scroll-into-view-cases.md](cases/022-scroll-into-view-cases.md) | `browser_scroll` 寻址滚动：按 `loc` 滚到远端元素、按 `ref` 滚回顶部、旧 `dy` 行为不变、失效地址 `stale_loc`、地址与 `dy` 混用被拒 |
 | [023-console-tail-cases.md](cases/023-console-tail-cases.md) | 页面 console 尾巴：`[log]`/`[error]`/`[pageerror]`/`[unhandled]` 进下一次快照、无新日志时不重复、普通按钮不再误判提交类 |
-| [025-network-tail-cases.md](cases/025-network-tail-cases.md) | 页面 network 失败尾巴：fetch 成功只计数、fetch 404/传输失败/XHR 404 出现在下一次快照的 `page network (M failed of N request(s)):` 里、再快照不重复；分母含成功请求 |
-| [027-pick-cases.md](cases/027-pick-cases.md) | `browser_pick` 页内点选：人点图标按钮/重复行/canvas 拿到 `loc`，页面收不到点击（计数 0），随后 `browser_click {loc}` 真点到；超时/面板取消/接管拒绝都是明确回执；五个验收期缺陷（漏打包、秒取消、点击泄漏、loc 前缀、Esc 焦点） |
-| [026-drag-cases.md](cases/026-drag-cases.md) | `browser_drag` 拖拽：loc→loc、`dx`/`dy`、`toX`/`toY` 三种落点都触发页面 pointer 处理器；写动作确认条覆盖拖拽（超时 `approval_timeout`）；越界/失效地址在派发前拒绝；三个验收期发现 |
 | [024-tabs-cases.md](cases/024-tabs-cases.md) | 面板标签页：`newTab` 开第二张、`list` 标题与真实 URL、切换后页面状态保留、关最后一个回落空白页、`tab_not_found`/`tab_limit`；三个验收期发现（URL 缓存、空白页标题、客户端 bundle 缓存） |
+| [025-network-tail-cases.md](cases/025-network-tail-cases.md) | 页面 network 失败尾巴：fetch 成功只计数、fetch 404/传输失败/XHR 404 出现在下一次快照的 `page network (M failed of N request(s)):` 里、再快照不重复；分母含成功请求 |
+| [026-drag-cases.md](cases/026-drag-cases.md) | `browser_drag` 拖拽：loc→loc、`dx`/`dy`、`toX`/`toY` 三种落点都触发页面 pointer 处理器；写动作确认条覆盖拖拽（超时 `approval_timeout`）；越界/失效地址在派发前拒绝；三个验收期发现 |
+| [027-pick-cases.md](cases/027-pick-cases.md) | `browser_pick` 页内点选：人点图标按钮/重复行/canvas 拿到 `loc`，页面收不到点击（计数 0），随后 `browser_click {loc}` 真点到；超时/面板取消/接管拒绝都是明确回执；五个验收期缺陷（漏打包、秒取消、点击泄漏、loc 前缀、Esc 焦点） |
 | [028-box-select-cases.md](cases/028-box-select-cases.md) | `browser_pick {mode:"box"}` 框选：人拉框拿到框内元素列表，框选不向页面派发事件（计数不变、无文字选区），用返回的 `css:[data-testid="row-export"]` 真点一次计数 +1；limit/截断、空框、超时、element 模式对照 |
 | [029-visible-feedback-cases.md](cases/029-visible-feedback-cases.md) | 页面内可见反馈（`feedback`）：click 涟漪+点、hover 光标点、scroll/type 元素高亮、drag 连线+双点都在页面里画出来；页面收不到事件；配置诊断（`source` 长度、`drawn`）、五个验收期问题（点映射、type 无 rect、`inject/feedback.js` 漏打包 → check-docs 第 7 项、bundle 缓存、截图时延） |
+| [030-action-timeline-cases.md](cases/030-action-timeline-cases.md) | 动作时间线与截图证据（`browser_timeline`）：open/click/screenshot/失败都被记录，截图带 `file` 与字节数，写动作带 `(committed)`，页面级拒绝保留 `[stale_loc]`；`failedOnly`/`tool`/`limit` 过滤；读日志不记账、重装清空；面板「动作 N 条」；五个验收期问题（漏 COPY、漏 package files、summary `undefined`、error 码、读入账） |
+| [031-page-read-cases.md](cases/031-page-read-cases.md) | `browser_read` 页面阅读：整页正文 541 字（隐藏文字不出现）、两张表格的表头行列、`loc` 收窄与 `maxChars` 截断、`ref` 读 h1、失效 `loc` 与多命中 `selector` 的错误文案；纯读零审批 |
+| [032-files-index-cases.md](cases/032-files-index-cases.md) | `browser_files` 文件索引：37 张历史截图按时间列出并正确截断、`kind:"download"` 空提示、`match` 与 `since` 过滤、纯读零审批、面板关着仍可查；下载桶受 loopback 策略限制、由单测覆盖 |
+| [033-fill-cases.md](cases/033-fill-cases.md) | `browser_fill` 表单批量填写：三字段一次填 + 提交（select 按文本命中）、坏地址原子失败、密码框拒绝、面板隐藏 `approval_required`、时间线 `committed` 与失败码；`submit:{loc}` 变体由单测覆盖 |
+| [034-batch-upload-cases.md](cases/034-batch-upload-cases.md) | `browser_upload` 批量上传：两个文件输入只弹一次确认、页面读完 3 个文件的名称与字节数、单 input 旧形状不回归 |
+| [035-batch-download-cases.md](cases/035-batch-download-cases.md) | `browser_download` 批量下载：一次确认两个 URL、一个成功一个 404 的逐项回执、`browser_files` 索引到成功文件、混入本机地址整批拒绝（零确认零传输） |
 | [036-snapshot-budget-cases.md](cases/036-snapshot-budget-cases.md) | 快照预算规划：长正文页 900 预算内保留全部 ref、正文省略/重复折叠、500 预算续读两片、默认 8000 行为不变 |
+| [037-multitab-cases.md](cases/037-multitab-cases.md) | 多标签定向与读并行：后台标签点击、两个标签同轮快照、未知标签 `tab_not_found`、`browser_pick { tab }` 切前台；`tabs.parallel:false` 由单测覆盖 |
 | [038-page-session-download-cases.md](cases/038-page-session-download-cases.md) | 带页面登录态的下载：登录后 `withPageSession` 读到受保护文件（回执 `via:"page-session"`）、同一 URL 普通下载 401 且夹具日志显示 `no-cookie`、未登录文件提示进面板登录；关闭开关时零审批零请求（`stage:"disabled"`），跨源/连接失败给同源/CORS/CSP 引导 |
 | [039-cancellation-propagation-cases.md](cases/039-cancellation-propagation-cases.md) | 取消传播：慢速页面会话下载在传输中被 Esc Esc 中止（页面侧 fetch 0 字节断开、工具 475 ms 返回、无文件落盘）、确认条弹出后取消（2232 ms 返回 `cancelled` 而非 30 秒超时、页面零副作用）；L1 面板队列跳过在单 agent 串行下不可达，如实降级 |
-| [041-zoom-click-cases.md](cases/041-zoom-click-cases.md) | 缩放后的输入坐标（TICKET-068）：R1 的修复前证据（`Clicked … at (70, 236).` 但 count 0、探针 0 条 mousedown）与修复后 Z1–Z6（0.6/0.75/0.87/1.3/reset/连点全部命中），含异步 `setZoomFactor` 根因与 `actual` 回执 |
 | [040-iframe-cases.md](cases/040-iframe-cases.md) | 同源 iframe 直连：快照帧内元素带 `f1:css:…` loc、帧内 ref/loc 点击真的落到按钮（修复前坐标漏宿主偏移、静默失败）、整页正文含 `[iframe f1 "…"]` 分节与帧内表格、wait 回 `inside iframe f1`；跨域占位与 L7 点选按单测/边界如实记录 |
-| [037-multitab-cases.md](cases/037-multitab-cases.md) | 多标签定向与读并行：后台标签点击、两个标签同轮快照、未知标签 `tab_not_found`、`browser_pick { tab }` 切前台；`tabs.parallel:false` 由单测覆盖 |
-| [035-batch-download-cases.md](cases/035-batch-download-cases.md) | `browser_download` 批量下载：一次确认两个 URL、一个成功一个 404 的逐项回执、`browser_files` 索引到成功文件、混入本机地址整批拒绝（零确认零传输） |
-| [034-batch-upload-cases.md](cases/034-batch-upload-cases.md) | `browser_upload` 批量上传：两个文件输入只弹一次确认、页面读完 3 个文件的名称与字节数、单 input 旧形状不回归 |
-| [033-fill-cases.md](cases/033-fill-cases.md) | `browser_fill` 表单批量填写：三字段一次填 + 提交（select 按文本命中）、坏地址原子失败、密码框拒绝、面板隐藏 `approval_required`、时间线 `committed` 与失败码；`submit:{loc}` 变体由单测覆盖 |
-| [032-files-index-cases.md](cases/032-files-index-cases.md) | `browser_files` 文件索引：37 张历史截图按时间列出并正确截断、`kind:"download"` 空提示、`match` 与 `since` 过滤、纯读零审批、面板关着仍可查；下载桶受 loopback 策略限制、由单测覆盖 |
-| [031-page-read-cases.md](cases/031-page-read-cases.md) | `browser_read` 页面阅读：整页正文 541 字（隐藏文字不出现）、两张表格的表头行列、`loc` 收窄与 `maxChars` 截断、`ref` 读 h1、失效 `loc` 与多命中 `selector` 的错误文案；纯读零审批 |
-| [030-action-timeline-cases.md](cases/030-action-timeline-cases.md) | 动作时间线与截图证据（`browser_timeline`）：open/click/screenshot/失败都被记录，截图带 `file` 与字节数，写动作带 `(committed)`，页面级拒绝保留 `[stale_loc]`；`failedOnly`/`tool`/`limit` 过滤；读日志不记账、重装清空；面板「动作 N 条」；五个验收期问题（漏 COPY、漏 package files、summary `undefined`、error 码、读入账） |
+| [041-zoom-click-cases.md](cases/041-zoom-click-cases.md) | 缩放后的输入坐标（TICKET-068）：R1 的修复前证据（`Clicked … at (70, 236).` 但 count 0、探针 0 条 mousedown）与修复后 Z1–Z6（0.6/0.75/0.87/1.3/reset/连点全部命中），含异步 `setZoomFactor` 根因与 `actual` 回执 |
 | [cases/shots/](cases/shots/) | 案例截图原图 |
 | [cases/outputs/](cases/outputs/) | 案例执行产物：R4/R8/S1–S6 的记录、素材与报告 |
 
@@ -74,8 +76,18 @@
 
 ## tickets/ —— 68 张工单
 
-按时间编号，每张记录一个失败模式、根因与验收证据（`034-screenshot-large-capture-hang.md` 是截图大载荷修复，`037`–`039` 是「首次写动作确认」的实现拆分：host 判定/门 → 面板确认条 → 配置与夹具，`040`–`043` 是「阶段 A 边界收口」：白屏根因 → JS 弹窗 → 写动作三态 → F7/F8 真机验收；`044` 是「阶段 B1 第一个能力」：`browser_wait` 等待条件——纯读、零审批、`needs_human`/`taken_over` 下可用；`045` 是「阶段 B2 观察增强」：快照 `loc="css:…"` 稳定定位符，ref 换新后仍可寻址，`bad_loc`/`stale_loc` 分型；`046` 是「阶段 B2 观察增强」：快照被预算截断时返回 `cursor`，带 `cursor` 再调用续读下一段，页面变化返回 `stale_cursor`；`047` 是「阶段 B1 操作补全」：`browser_upload` 把工作区文件合成 `File` 放进 `<input type=file>`——首个不可逆写动作，接 `upload` 审批类与 `upload_rejected`（19 码）；`048` 是「阶段 B1 操作补全」：`browser_scroll` 支持按 `ref`/`loc`/`selector` 把元素滚进视口，回执带元素 `rect` 与 `visible`/`fullyVisible`；`049` 是「阶段 B2 观察增强」：快照末尾附页面 console 尾巴；`050` 是「阶段 B3 面板能力」：面板标签页 `browser_tabs` 与 `browser_open.newTab`，多标签共享登录态、切换保状态；`051` 是「阶段 B2 观察增强」：快照末尾附页面 network 失败尾巴；`052` 是「阶段 B4 操作补全」：`browser_drag` 页面侧合成 pointer/mouse 事件序列拖拽，新增第六类写动作 `drag`；`053` 是「阶段 B4 人机协作」：`browser_pick` 请人点选元素拿到 `loc`/`info`/`rect`/`point`，点选不触发页面、纯读零审批、人工相位 `taken_over` 拒绝；`054` 是「阶段 B4 人机协作」：`browser_pick {mode:"box"}` 框选一片区域，返回框内元素列表（`loc`/`info`/`rect`/`point`）与 `limit`/`truncated`；`055` 是「阶段 B2 可核对」：`feedback` 配置组把每个动作的落点痕迹画在页面里（点击涟漪、悬停光标、滚动/输入高亮、拖拽连线），纯覆盖层不派发事件；`056` 是「阶段 B2 可核对」：`browser_timeline` 回读宿主进程内最近 200 条动作记录（成败/`effect`/错误码/参数摘要/截图文件路径），面板底部也有「动作 N 条」条；`064` 是「阶段 B3 多标签」：15 个页面工具接受 `tab` 定向到非活动标签、快照/阅读可并发；`065` 是「阶段 B3 登录态」：`browser_download.withPageSession` 借面板页面登录态读一次文件（默认关 `downloads.pageSession`，宿主重算 sha 并校验后写盘）；`066` 是「阶段 B3 取消传播」：撤回待答确认条、跳过面板里已拉到未执行的命令、按 `cancel.pageWork` 中止页面内长作业；`067` 是「阶段 B3 同源 iframe」：快照帧内元素带 `f1:css:…` loc、click/read/wait/pick 进帧，跨域帧如实记录受阻于宿主 frames 探针）。
+按时间编号，每张记录一个失败模式、根因与验收证据。分段索引（逐张状态见 `PROGRESS.md` 的能力台账）：
 
+| 工单段 | 覆盖范围 | 讲什么 |
+| --- | --- | --- |
+| 001–009 | [001-feasibility-probe.md](tickets/001-feasibility-probe.md) ~ [009-action-surface-gaps.md](tickets/009-action-surface-gaps.md) | 可行性探针、包骨架、快照引擎、动作工具、接管与检测、本地静态服务、打包、下载、动作缺口 |
+| 010–019 | [010-hover-and-stacked-controls.md](tickets/010-hover-and-stacked-controls.md) ~ [019-bridge-auth-and-discovery.md](tickets/019-bridge-auth-and-discovery.md) | hover/堆叠控件、表单目标、面板缩放、导航失败、activation、fit 宽度、配置面、单次副作用、包元数据、桥鉴权与发现 |
+| 020–029 | [020-structured-errors.md](tickets/020-structured-errors.md) ~ [029-discovery-registration-race.md](tickets/029-discovery-registration-race.md) | 结构化错误、取消、defineTool 迁移、web 卡片、策略守卫、文档门禁、检测误报、搜索兜底、截图可见性、注册竞态 |
+| 030–036 | [030-address-bar-and-stale-bundle.md](tickets/030-address-bar-and-stale-bundle.md) ~ [036-settings-section-page.md](tickets/036-settings-section-page.md) | 地址栏与陈旧 bundle、工具冲突诊断、接管导航、验证墙漏报、截图大载荷、工具路由提示词、设置页 |
+| 037–043 | [037-first-touch-approval.md](tickets/037-first-touch-approval.md) ~ [043-approval-live-acceptance.md](tickets/043-approval-live-acceptance.md) | 首次写动作确认的实现拆分（host 判定 / 面板确认条 / 配置与案例 / 真机验收）、白屏收口、JS 弹窗、effect 三态 |
+| 044–049 | [044-browser-wait.md](tickets/044-browser-wait.md) ~ [049-console-tail.md](tickets/049-console-tail.md) | `browser_wait`、快照 `loc=`、`cursor` 续读、`browser_upload`、寻址滚动、console 尾巴 |
+| 050–059 | [050-tabs.md](tickets/050-tabs.md) ~ [059-fill.md](tickets/059-fill.md) | 标签页、network 尾巴、拖拽、点选/框选、可见反馈、动作时间线、页面阅读、文件索引、表单批量填写 |
+| 060–068 | [060-batch-upload.md](tickets/060-batch-upload.md) ~ [068-zoom-input-coordinates.md](tickets/068-zoom-input-coordinates.md) | 批量上传/下载、快照预算、Cookie 下载探针、多标签定向、页面登录态下载、取消传播、iframe 直连、缩放输入坐标修复 |
 ## release/ —— 上线与发布
 
 | 文件 | 讲什么 |
