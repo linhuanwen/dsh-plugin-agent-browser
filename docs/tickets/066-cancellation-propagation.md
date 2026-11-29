@@ -103,4 +103,4 @@
 - [x] 配置 `cancel.pageWork` 默认开，可退回旧行为
 - [x] 单测 510/510、check-docs 七项全绿
 - [x] 1.5.31 打包装机 + 真机证据（L2/L3，`docs/cases/039`；L1 降级为设计 + 代码审查）
-- [ ] 发布（commit / tag v1.5.31 / Release / 仓库简介）
+- [x] 发布（commit ec26d4c / tag v1.5.31 / Release &2034336 / 仓库简介）
