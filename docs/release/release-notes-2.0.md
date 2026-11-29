@@ -14,7 +14,7 @@
 | 产物 | `dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-2.0.0.tgz`，435,782 B / 36 文件；sha256 `85db78a94d5a000bb2dc05681d51657a6f83d60fc2a67181ef21352ecd7a0265` |
 | 许可 / 元数据 | `license: MIT`、`private: false`、`engines.dsh: ">=0.2.2-rc.3 <0.3.0"`、peer `@deepseek-ai/schemastery ^3.19.0` |
 | 新增源文件 | `plugin/trigger.js`（默认清单 17 条、`normalizeSitePattern`、`matchedSite`、`decideFetch`、`refuseFetchReason`、`triggerText`）；`plugin/browse.js`（`BROWSE_SECTION` 段落、`parseBrowseInput` 别名表、`stickyShow`、`registerBrowseCommand`） |
-| 改动的源文件 | `plugin/config.js`（`trigger` 组 + `DEFAULT_TRIGGER`）、`plugin/index.js`（`Config.trigger`）、`plugin/apply.js`（`HOST_REV` 39→40、`TRIGGER_SECTION` 3051、`registerTriggerPrompt`、`createTriggerGuard`、`registerBrowsePrompt`、gate 增 `modeOf`）、`plugin/bridge.js`（`#modes` + `/mode` + 三个读路径的 `mode`）、`plugin/tools.js`（`send` 用 `stickyShow`）、`plugin/client.js`（`CLIENT_REV` 72→73、头部按钮、`console-message` 上行、`stampAgentInput`）、`plugin/inject/guards.js`（`REV` 5→6、四类 trusted 输入上报） |
+| 改动的源文件 | `plugin/config.js`（`trigger` 组 + `DEFAULT_TRIGGER`）、`plugin/index.js`（`Config.trigger`）、`plugin/apply.js`（`HOST_REV` 39→40、`TRIGGER_SECTION` 3051、`registerTriggerPrompt`、`createTriggerGuard`、`registerBrowsePrompt`、gate 增 `modeOf`）、`plugin/bridge.js`（`#modes` + `/mode` + 三个读路径的 `mode`）、`plugin/tools.js`（`send` 用 `stickyShow`）、`plugin/client.js`（`CLIENT_REV` 72→74、头部按钮 `order: -5`、面板内同款开关、`__dshAgentBrowserModeButton` 自检钩子、`console-message` 上行、`stampAgentInput`）、`plugin/inject/guards.js`（`REV` 5→6、四类 trusted 输入上报） |
 | 单测 | `557 / 557` 通过（`node --test plugin/test/*.test.mjs`）；新增 `trigger-rules.test.mjs` 12 例、`browse-mode.test.mjs` 16 例、`mode-button.test.mjs` 4 例、`guards.test.mjs` 补 4 例 |
 | 单测文件 | 51 个（`plugin/test/*.test.mjs`） |
 | 文档一致性 | `node tools/check-docs.mjs` 七项全绿（配置字段 28、工具 20、YAML 17 顶层字段、decisions 12、B11、file:line 12、打包清单：9 个 inject 脚本 + 18 个宿主模块 + `dist/package.json` files） |
@@ -26,7 +26,7 @@ plugin_manager install_bundle target="D:\...\dist\dsh-plugin-agent-browser\dsh-p
 plugin_manager list_plugins   # 目标行：include:agent-browser-panel / enabled true / fiberPhase active
 ```
 
-- 装完**刷新一次 DSH 页面**：`CLIENT_REV` 72→73（会话头部按钮与「人一碰就让位」的上行都在客户端 bundle 里），不刷新看不到新按钮；若刷新后仍是旧行为，完整重启 DSH（bundle 缓存会复用已执行过的旧模块）。
+- 装完**刷新一次 DSH 页面**：`CLIENT_REV` 72→74（会话头部按钮与「人一碰就让位」的上行都在客户端 bundle 里），不刷新看不到新按钮；若刷新后仍是旧行为，完整重启 DSH（bundle 缓存会复用已执行过的旧模块）。
 - 装完**再刷新一次页面**让页面里的 `guards.js` 重新注入：`REV` 5→6，已打开的页面还跑着旧脚本，`browser_open` 一次即可重注。
 - 升级保留 profile 里的 `config` 行。**2.0.0 的两个新键都有默认值**（`trigger.mode: 'hard'`、`trigger.sites: []`），不写也会生效——也就是说升级后后台模式立刻开始拦那 17 个站点的 `web_fetch`。不想要就显式写 `trigger.mode: 'off'`。
 - 同版本重装需 `remove_bundle` 再 `install_bundle`（同版本会被「already installed」挡回）。
@@ -39,10 +39,10 @@ plugin_manager list_plugins   # 目标行：include:agent-browser-panel / enable
 | 系统提示词段落 | 两段（routing 3050） | 三段（mode 3049 / routing 3050 / trigger 3051），且**按会话互斥**：`watch` 会话里 trigger 段自动退场 | 切模式会改提示词前缀，那一次调用要重算 KV |
 | 面板可见性 | `activation: always` 每条命令都把面板拉到最前 | `watch` 模式下 `always` 自动降为 `once`（开着就不动，关掉的下次再开）；`manual` 仍是 `manual` | 五十步任务不再五十次抢焦 |
 | 你在面板里动手 | 只有点「我来接管」才切相位 | `pointerdown`/`keydown`/`paste`/`dragstart` 一到就切 `taken_over`，agent 随即停手 | 不用先点按钮；滚动与悬停不算；`browser_pick` 的那一下豁免 |
-| 会话标题旁 | 无 | 多一个按钮：`后台搜索` ⇄ `协作浏览`；点成协作会顺手把面板展开 | 一个对话一套姿态，不影响别的会话 |
+| 会话标题旁 | 无 | 多一个按钮：`后台搜索` ⇄ `协作浏览`；点成协作会顺手把面板展开。放进标题行的**前置段**（`order: -5`），因为它右边的区域会被标题行裁掉；面板顶部的状态条里还有一枚同样的开关兜底 | 一个对话一套姿态，不影响别的会话 |
 | `/browse` 命令 | 无 | `/browse`（进协作）、`/browse off`（回后台）、`/browse watch`；拼错报 `unknown argument` | 命令结果只给人看，不进模型历史 |
 | 配置字段 | 26 | **28**（`trigger.mode`、`trigger.sites`） | 设置页多一组「后台联网规则」 |
-| 单测 | 521 | **553** | 新增 32 例 |
+| 单测 | 521 | **557** | 新增 36 例 |
 
 ## 4. 两个新开关怎么工作（用户视角）
 
