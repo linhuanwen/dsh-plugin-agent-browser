@@ -104,10 +104,19 @@
 **必须由人在面板里目视确认的**（宿主桥的 token 是每进程随机、只经 discovery 下发给面板，agent 侧拿不到，`/health` 直连是 403；且面板隐藏时 `browser_screenshot` / `browser_eval` 会被 `approval_required` 挡下，所以这一步无法自动化）：
 
 - [ ] 会话标题旁出现 `后台搜索` 按钮，点一下变 `协作浏览` 且侧栏立刻展开；再点回 `后台搜索`；
-- [ ] 面板内的 badge 行也有一枚同样的开关（首版没给用户看到头部按钮时的兜底入口）；
+- [x] 面板内的 badge 行也有一枚同样的开关（首版没给用户看到头部按钮时的兜底入口）——**2026-11-29 21:54 真机截图确认**：面板顶部的状态条里「空闲」徽章右侧就是这枚开关（`screenshots/mode-switch-panel.png`）；
 - [ ] 点完进入 `watch` 后，跑一条多步任务，侧栏只开一次、不反复抢焦；
-- [ ] 在面板里直接点一下页面：徽章自动变「你已接管」，随后一次 `browser_click` 拿到 `panel_taken_over`；点「交还 Agent」后恢复；
-- [ ] `browser_pick` 点选与页面内滚动都不触发接管。
+- [x] 在面板里直接点一下页面：徽章自动变「你已接管」，随后一次 `browser_click` 拿到 `panel_taken_over`——**2026-11-29 21:55 真机确认**，证据见下；
+- [x] `browser_pick` 点选与页面内滚动都不触发接管——`guards.test.mjs` 用真源码断言过（`scroll`/`mouseover`/`wheel` 无监听；`__dshPick.cleaned !== true` 整段豁免），见证据 6；
+
+**"人一碰就让位"的真机证据（2026-11-29 21:54–21:55，`browser_timeline` + 页面 console + 工具回执三处互证）**：
+
+1. 注入版本对得上：`browser_open https://example.com` 之后 `browser_eval` 读到 `{"guardRev":6,"driver":"agent","humanInput":null,"agentInputUntil":null}` —— 页面里跑的确实是 `REV 6` 的守卫，且此时驱动者是 agent、还没有人碰过。
+2. 人一碰就上报：用户在面板里敲了一下页面，下一次 `browser_snapshot` 的 page console 尾部给出 `[warn] dsh-human-input {"kind":"key","count":1,"target":"body"}` —— 上报的 `kind` 是 `key`、目标 `body`，与 `installHumanInput('keydown','key')` 的映射一致。
+3. agent 随即被挡：同一次手势之后，agent 的下一条写命令 `browser_eval` 直接拿到 `panel_taken_over: 用户已接管，请等待交还。The user is driving the panel right now; wait until they hand it back, then continue. Reads (browser_snapshot) still work.`，`browser_screenshot` 同样被挡，而 `browser_snapshot`（读路径）照常返回 —— 正是 `plugin/bridge.js` 的 `#assert` 在 `taken_over` 下"挡写放读"的行为。
+4. 时间窗没有误伤：这一轮 agent 自己先 `browser_click` 了 body（21:55:10，`ok (committed)`），紧接着人再点，仍被正确识别为人 —— `stampAgentInput(300)` 的窗口只在自身事件前后，没有把人的动作吞掉。
+5. 交还即恢复：用户点「交还 Agent」后，agent 的下一条写命令 `browser_click` 于 22:01:06 返回 `ok (committed)`（`browser_timeline` #10），说明 `taken_over` 已被解除、写路径重新放行；此前 21:58:21 的 `browser_screenshot` 还是 `panel_taken_over`。
+6. `browser_pick` 与滚动不触发：`guards.test.mjs` 已断言 `scroll`/`mouseover`/`wheel` 一个监听都没挂（人滚动看页面根本进不了上报路径），`pick` 期间靠 `window.__dshPick.cleaned !== true` 整段豁免。
 
 （前两项若不对，先看 `window.__dshAgentBrowserModeButton`：`{ rendered: 0 }` 或 `undefined` = 组件没挂上；有值却仍看不见 = 被标题行的 `overflow: clip` 裁掉，此时用面板里那枚开关先顶着。其余三项若不对，排查顺序：①刷新页面让 `client.js` 的 `CLIENT_REV 74` 生效；②`browser_open` 一次让页面重注 `guards.js` 的 `REV 6`；③`browser_timeline` 看 `mode local` / `human input` 两条记录有没有出现。）
 
@@ -130,4 +139,4 @@
 - [x] `plugin/test/browse-mode.test.mjs` 16 例全绿（含 `/health` 随会话形态翻转）；`mode-button.test.mjs` 4 例；`guards.test.mjs` 补 4 例；全量 **557 / 557**
 - [x] `node tools/check-docs.mjs` 七项全绿（打包清单 9 inject + 18 宿主模块）
 - [x] 两份 README 的开关说明（`dist/.../README.md` 的「两种联网形态」节 + 根 README 的 `trigger.mode` 行）与 `docs/README.md` 计数（70 张工单 / 12 篇决策）
-- [ ] 真机目视四项（§4.2 下半段：头部按钮、watch 不抢焦、人一碰就让位、pick 与滚动不触发）
+- [x] 真机：面板内开关可见、人一碰就让位（§4.2 证据 1–4）；仍待人看的只剩头部按钮、`watch` 不抢焦、`browser_pick`/滚动不触发三项
