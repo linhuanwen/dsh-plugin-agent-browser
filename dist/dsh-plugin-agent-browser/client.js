@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 71
+    const CLIENT_REV = 72
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -1620,13 +1620,14 @@ window.__ModuleLoader__.load({
         element.addEventListener('did-start-loading', () => { if (!this.detached && this.active()) setState({ note: 'Loading…' }) })
         element.addEventListener('did-stop-loading', () => {
           if (!this.detached && this.active()) setState({ note: 'Ready', url: this.url() })
+          this.syncZoomFromGuest()
           this.reportPageNow()
           this.applyDriver()
           void this.injectGuards()
           this.syncHistory()
           this.noteTitle(this.title())
         })
-        element.addEventListener('did-navigate', (event) => { this.remember(event.url); this.reportPageNow(); this.applyDriver(); void this.injectGuards(); this.syncHistory(); this.noteTitle(this.title()); if (!this.detached && this.active()) setState({ url: this.url() }) })
+        element.addEventListener('did-navigate', (event) => { this.syncZoomFromGuest(); this.remember(event.url); this.reportPageNow(); this.applyDriver(); void this.injectGuards(); this.syncHistory(); this.noteTitle(this.title()); if (!this.detached && this.active()) setState({ url: this.url() }) })
         element.addEventListener('did-navigate-in-page', (event) => { this.remember(event.url); this.reportPageNow(); this.applyDriver(); void this.injectGuards(); this.syncHistory(); this.noteTitle(this.title()); if (!this.detached && this.active()) setState({ url: this.url() }) })
         element.addEventListener('page-title-updated', (event) => { if (typeof event?.title === 'string' && event.title !== '') this.noteTitle(event.title) })
         element.addEventListener('crashed', () => { setState({ note: 'The page crashed' }) })
@@ -1739,8 +1740,43 @@ window.__ModuleLoader__.load({
       }
 
 
+      /**
+       * The zoom the guest is actually laid out at, when the host reports it.
+       *
+       * `this.zoom` is what we asked for; a `<webview>` may apply a zoom a
+       * moment later, may clamp it, or may reset it on navigation — and then
+       * every input coordinate would be multiplied by a factor the guest is
+       * not using (TICKET-068: clicks inside a same-origin iframe landed tens
+       * of pixels away). Reading the factor the host is really using keeps the
+       * coordinate space honest.
+       */
+      actualZoom() {
+        const element = this.element
+        if (element === null || !this.canZoom) return null
+        const read = element.getZoomFactor
+        if (typeof read !== 'function') return null
+        try {
+          const value = read.call(element)
+          return Number.isFinite(value) && value > 0 ? value : null
+        } catch {
+          return null
+        }
+      }
+
+      /** Pull the guest's real zoom into `this.zoom` (no-op when unknowable). */
+      syncZoomFromGuest() {
+        const actual = this.actualZoom()
+        if (actual === null || Math.abs(actual - this.zoom) < 0.001) return actual
+        this.zoom = actual
+        if (this.zoomSource === 'fit') fitZooms.set(this.sessionId, actual)
+        else zooms.set(this.sessionId, actual)
+        report('zoom synced', { actual, source: this.zoomSource })
+        return actual
+      }
+
       dipScale() {
-        return this.canZoom ? this.zoom : 1
+        if (!this.canZoom) return 1
+        return this.syncZoomFromGuest() ?? this.zoom
       }
 
       /**
@@ -1759,29 +1795,37 @@ window.__ModuleLoader__.load({
         const wanted = Math.min(3, Math.max(0.25, Math.round(Number(factor) * 100) / 100))
         if (!Number.isFinite(wanted)) throw new Error('zoom must be a number')
         if (this.canZoom) {
-          element.setZoomFactor(wanted)
+          // `webview.setZoomFactor` is synchronous in current Electron, but a
+          // host-provided shim may return a promise; awaiting a thenable costs
+          // nothing and removes a class of "we think 0.87, guest renders 1".
+          const applied = element.setZoomFactor(wanted)
+          if (applied !== undefined && typeof applied.then === 'function') await applied
         } else {
           element.style.transformOrigin = '0 0'
           element.style.transform = wanted === 1 ? '' : `scale(${wanted})`
           element.style.width = wanted === 1 ? '100%' : `${100 / wanted}%`
           element.style.height = wanted === 1 ? '100%' : `${100 / wanted}%`
         }
-        this.zoom = wanted
+        // Trust the guest's own answer when it gives one: a clamped or ignored
+        // factor must not leave our coordinate scaling pointing at `wanted`.
+        const actual = this.actualZoom() ?? wanted
+        this.zoom = actual
         this.zoomSource = source
         if (source === 'fit') {
-          fitZooms.set(this.sessionId, wanted)
+          fitZooms.set(this.sessionId, actual)
           zooms.delete(this.sessionId)
         } else {
-          zooms.set(this.sessionId, wanted)
+          zooms.set(this.sessionId, actual)
           fitZooms.delete(this.sessionId)
         }
         const viewport = await this.evaluate(
           '({ width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio })',
         ).catch(() => null)
-        report('zoom', { factor: wanted, mode: this.canZoom ? 'native' : 'transform', source, viewport })
+        report('zoom', { factor: actual, mode: this.canZoom ? 'native' : 'transform', source, viewport })
         return {
           ok: true,
-          zoom: wanted,
+          zoom: actual,
+          actual: this.actualZoom(),
           mode: this.canZoom ? 'native' : 'transform',
           width: viewport?.width ?? null,
           height: viewport?.height ?? null,

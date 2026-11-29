@@ -4107,6 +4107,7 @@ export function browserZoomTool(bridge) {
         type: 'object',
         properties: {
           zoom: { type: 'number' },
+          actual: { type: 'number' },
           mode: { type: 'string' },
           width: { type: 'integer' },
           height: { type: 'integer' },
@@ -4115,12 +4116,16 @@ export function browserZoomTool(bridge) {
       },
       render(_args, value) {
         const pct = Math.round(Number(value?.zoom ?? 1) * 100)
+        const actual = Number(value?.actual)
+        const drifted = Number.isFinite(actual) && Math.abs(actual - Number(value?.zoom ?? 1)) > 0.005
+          ? ` The guest is really at ${Math.round(actual * 100)}% — clicks use that factor.`
+          : ''
         const sized = Number.isFinite(value?.width) && Number.isFinite(value?.height)
           ? ` The page now believes the panel is ${value.width} × ${value.height} CSS px.`
           : ''
         return [{
           type: 'text',
-          text: `Zoom set to ${pct}%.${sized} Snapshot again before clicking: refs and coordinates from before the zoom no longer apply.`,
+          text: `Zoom set to ${pct}%.${sized}${drifted} Snapshot again before clicking: refs and coordinates from before the zoom no longer apply.`,
         }]
       },
     },
@@ -4146,8 +4151,10 @@ export function browserZoomTool(bridge) {
       )
       if (result?.ok !== true) throw new Error(String(result?.error ?? 'the panel refused to zoom'))
       const zoom = Number(result.zoom ?? 1)
+      const actual = Number(result.actual)
       return {
         zoom: Math.round(zoom * 100) / 100,
+        ...(Number.isFinite(actual) ? { actual: Math.round(actual * 100) / 100 } : {}),
         mode: typeof result.mode === 'string' ? result.mode : '',
         ...(Number.isFinite(result.width) ? { width: Math.round(result.width) } : {}),
         ...(Number.isFinite(result.height) ? { height: Math.round(result.height) } : {}),

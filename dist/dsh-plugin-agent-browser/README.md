@@ -279,12 +279,15 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 你手动用 `browser_zoom` 或顶部 `− 100% ＋` 调过之后，自动适配就不再插手，直到 `browser_zoom({ reset:true })` 或重开页面。
 
+缩放是**异步落到 guest 上**的。1.5.33 起面板会等它真正生效再返回，并在宿主能报告时读回 guest 的实际缩放因子：`browser_zoom` 回执多一个 `actual`，两者不一致时回执会写明「guest 实际在 N%，点击用的是这个因子」。因此「调完缩放立刻点击」不再按旧比例发坐标（TICKET-068 修的正是这个：1.5.32 及以前在帧内、小目标或远离左上角的位置会偏移几十像素而静默落空）。
+
 ## 故障排查
 
 | 症状 | 原因 | 处置 |
 |---|---|---|
 | 右侧栏里没有「浏览器（Agent）」卡片 | 插件未启用，或不在桌面端 | `plugin_manager list_plugins` 查 `include:agent-browser-panel`：`enabled` 应 true、`fiberPhase` 应 active；Web 版 profile 不支持 |
 | 工具报 `panel_not_open` / 20 秒超时 | 面板标签没打开，或右栏被收起 | 点右侧栏 + 打开面板；`activation: manual` 时需你自己先开 |
+| 刚调完缩放就点击，点不中或偏了几十像素 | 1.5.32 及以前的缩放坐标簿记 bug（`webview.setZoomFactor` 异步生效，面板却已按新比例发坐标） | 升级到 1.5.33；临时规避：调完缩放先 `browser_snapshot`，或 `browser_zoom({ reset:true })` 后再点 |
 | 工具突然全部变成 `unknown tool "browser_open"` | 同一 profile 里还有另一个浏览器插件（例如 CDP 原型）抢先注册了同名 `browser_*` 工具；宿主仓库里一次只能有一套 | 只启用一个：`plugin_manager list_bundles` 找到另一个 `*-browser` bundle 停用，保留 `dsh-plugin-agent-browser`，然后重启/重载。可用带令牌的 `GET /health` 看 `diagnostics.conflicts` 确认是哪一个 |
 | 工具报 `session_not_allowed` | 配了 `sessions.allowlist` 且不含当前会话 | 把当前会话 id 加进名单，或清空名单 |
 | 工具报 `needs_human` | 页面是人机验证墙 | 在面板里手动完成验证，再点「交还 Agent」 |

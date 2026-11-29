@@ -52,6 +52,7 @@
 | [036-snapshot-budget-cases.md](cases/036-snapshot-budget-cases.md) | 快照预算规划：长正文页 900 预算内保留全部 ref、正文省略/重复折叠、500 预算续读两片、默认 8000 行为不变 |
 | [038-page-session-download-cases.md](cases/038-page-session-download-cases.md) | 带页面登录态的下载：登录后 `withPageSession` 读到受保护文件（回执 `via:"page-session"`）、同一 URL 普通下载 401 且夹具日志显示 `no-cookie`、未登录文件提示进面板登录；关闭开关时零审批零请求（`stage:"disabled"`），跨源/连接失败给同源/CORS/CSP 引导 |
 | [039-cancellation-propagation-cases.md](cases/039-cancellation-propagation-cases.md) | 取消传播：慢速页面会话下载在传输中被 Esc Esc 中止（页面侧 fetch 0 字节断开、工具 475 ms 返回、无文件落盘）、确认条弹出后取消（2232 ms 返回 `cancelled` 而非 30 秒超时、页面零副作用）；L1 面板队列跳过在单 agent 串行下不可达，如实降级 |
+| [041-zoom-click-cases.md](cases/041-zoom-click-cases.md) | 缩放后的输入坐标（TICKET-068）：R1 的修复前证据（`Clicked … at (70, 236).` 但 count 0、探针 0 条 mousedown）与修复后 Z1–Z6（0.6/0.75/0.87/1.3/reset/连点全部命中），含异步 `setZoomFactor` 根因与 `actual` 回执 |
 | [040-iframe-cases.md](cases/040-iframe-cases.md) | 同源 iframe 直连：快照帧内元素带 `f1:css:…` loc、帧内 ref/loc 点击真的落到按钮（修复前坐标漏宿主偏移、静默失败）、整页正文含 `[iframe f1 "…"]` 分节与帧内表格、wait 回 `inside iframe f1`；跨域占位与 L7 点选按单测/边界如实记录 |
 | [037-multitab-cases.md](cases/037-multitab-cases.md) | 多标签定向与读并行：后台标签点击、两个标签同轮快照、未知标签 `tab_not_found`、`browser_pick { tab }` 切前台；`tabs.parallel:false` 由单测覆盖 |
 | [035-batch-download-cases.md](cases/035-batch-download-cases.md) | `browser_download` 批量下载：一次确认两个 URL、一个成功一个 404 的逐项回执、`browser_files` 索引到成功文件、混入本机地址整批拒绝（零确认零传输） |
@@ -71,7 +72,7 @@
 | [2026-11-29-iframe-direct-probe.md](research/2026-11-29-iframe-direct-probe.md) | iframe 直连探针：同源帧为何可以（`contentDocument` 在页面侧可读）、跨域帧为何不行（同源策略 + `<webview>` 只作用主框架 + 宿主只暴露 acquire/release/bind），以及向上游要 `webContents.mainFrame.frames` 探针的建议 |
 | [2026-11-24-browser-automation-competitive-report.md](research/2026-11-24-browser-automation-competitive-report.md) | 5 个同类项目（BrowserSkill / browserpaw / browser-mcp / browser-automation / dsh-browser-cdp）的横评，与我们护城河和短板的对照，P0–P2 建议与两周清单 |
 
-## tickets/ —— 67 张工单
+## tickets/ —— 68 张工单
 
 按时间编号，每张记录一个失败模式、根因与验收证据（`034-screenshot-large-capture-hang.md` 是截图大载荷修复，`037`–`039` 是「首次写动作确认」的实现拆分：host 判定/门 → 面板确认条 → 配置与夹具，`040`–`043` 是「阶段 A 边界收口」：白屏根因 → JS 弹窗 → 写动作三态 → F7/F8 真机验收；`044` 是「阶段 B1 第一个能力」：`browser_wait` 等待条件——纯读、零审批、`needs_human`/`taken_over` 下可用；`045` 是「阶段 B2 观察增强」：快照 `loc="css:…"` 稳定定位符，ref 换新后仍可寻址，`bad_loc`/`stale_loc` 分型；`046` 是「阶段 B2 观察增强」：快照被预算截断时返回 `cursor`，带 `cursor` 再调用续读下一段，页面变化返回 `stale_cursor`；`047` 是「阶段 B1 操作补全」：`browser_upload` 把工作区文件合成 `File` 放进 `<input type=file>`——首个不可逆写动作，接 `upload` 审批类与 `upload_rejected`（19 码）；`048` 是「阶段 B1 操作补全」：`browser_scroll` 支持按 `ref`/`loc`/`selector` 把元素滚进视口，回执带元素 `rect` 与 `visible`/`fullyVisible`；`049` 是「阶段 B2 观察增强」：快照末尾附页面 console 尾巴；`050` 是「阶段 B3 面板能力」：面板标签页 `browser_tabs` 与 `browser_open.newTab`，多标签共享登录态、切换保状态；`051` 是「阶段 B2 观察增强」：快照末尾附页面 network 失败尾巴；`052` 是「阶段 B4 操作补全」：`browser_drag` 页面侧合成 pointer/mouse 事件序列拖拽，新增第六类写动作 `drag`；`053` 是「阶段 B4 人机协作」：`browser_pick` 请人点选元素拿到 `loc`/`info`/`rect`/`point`，点选不触发页面、纯读零审批、人工相位 `taken_over` 拒绝；`054` 是「阶段 B4 人机协作」：`browser_pick {mode:"box"}` 框选一片区域，返回框内元素列表（`loc`/`info`/`rect`/`point`）与 `limit`/`truncated`；`055` 是「阶段 B2 可核对」：`feedback` 配置组把每个动作的落点痕迹画在页面里（点击涟漪、悬停光标、滚动/输入高亮、拖拽连线），纯覆盖层不派发事件；`056` 是「阶段 B2 可核对」：`browser_timeline` 回读宿主进程内最近 200 条动作记录（成败/`effect`/错误码/参数摘要/截图文件路径），面板底部也有「动作 N 条」条；`064` 是「阶段 B3 多标签」：15 个页面工具接受 `tab` 定向到非活动标签、快照/阅读可并发；`065` 是「阶段 B3 登录态」：`browser_download.withPageSession` 借面板页面登录态读一次文件（默认关 `downloads.pageSession`，宿主重算 sha 并校验后写盘）；`066` 是「阶段 B3 取消传播」：撤回待答确认条、跳过面板里已拉到未执行的命令、按 `cancel.pageWork` 中止页面内长作业；`067` 是「阶段 B3 同源 iframe」：快照帧内元素带 `f1:css:…` loc、click/read/wait/pick 进帧，跨域帧如实记录受阻于宿主 frames 探针）。
 
@@ -83,7 +84,7 @@
 | [launch-report-1.4.13.md](release/launch-report-1.4.13.md) | 1.4.13 Windows 首发的上线报告与签字 |
 | [release-notes-1.4.md](release/release-notes-1.4.md) | 1.4.x 的产物、行为变化、未验证项与回滚 |
 | [release-notes-1.5.md](release/release-notes-1.5.md) | 1.5.x 累积发布说明：1.5.0 信任闸门版（验证墙漏报修复 + 首次写动作确认）、1.5.4 写动作三态、1.5.5–1.5.25 阶段 B 能力（wait/loc/cursor/upload/寻址滚动/console 与 network 尾巴/标签页/拖拽/点选与框选/可见反馈/动作时间线/页面阅读/文件索引） |
-| [1.5-final-report.md](release/1.5-final-report.md) | **1.5 线结项报告**：能力矩阵（20 工具/21 错误码/26 配置/517 例）、边界与已知风险（含 R1 帧点击）、证据索引、版本产物表、全线回归结果与下一步建议 |
+| [1.5-final-report.md](release/1.5-final-report.md) | **1.5 线结项报告**：能力矩阵（20 工具/21 错误码/26 配置/521 例）、边界与已知风险（含 R1 帧点击）、证据索引、版本产物表、全线回归结果与下一步建议 |
 | [g3-ptc-prompt.md](release/g3-ptc-prompt.md) / [g3-ptc-result.md](release/g3-ptc-result.md) | G3 PTC 冒烟门的提示词与执行结果 |
 | [profile-install-baseline.txt](release/profile-install-baseline.txt) | 装机事故前的依赖基线快照 |
 
