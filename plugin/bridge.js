@@ -85,6 +85,25 @@ export const MAX_BODY_BYTES = 32 * 1024 * 1024
 /** Phases a session can be in. `idle` is derived, the other three are stored. */
 export const PHASES = ['idle', 'agent', 'taken_over', 'needs_human']
 
+/**
+ * Which way this conversation wants to reach the web (TICKET-070).
+ *
+ * Deliberately *not* a phase: a phase says who is driving the page right now,
+ * this says what the agent is supposed to reach for over the whole session.
+ * They change for unrelated reasons — a person can take over the panel for ten
+ * seconds inside a `route` session, and a `watch` session can sit idle for an
+ * hour — so folding them together would make one erase the other.
+ *
+ * - `route` — the 1.5.x default: cheap text first (`web_fetch`/`web_search`),
+ *             the panel only for the five exceptions in the trigger rules.
+ * - `watch` — collaborate: reach for the panel when it helps, keep it open,
+ *             narrate what is on screen. The trigger paragraph stands down.
+ */
+export const BROWSE_MODES = ['route', 'watch']
+
+/** What an unset session means: the 1.5.x behaviour. */
+export const DEFAULT_BROWSE_MODE = 'route'
+
 /** Tools that change or navigate the page; refused while a human has the wheel. */
 const INPUT_TYPES = new Set(['open', 'click', 'drag', 'fill', 'scroll', 'hover', 'zoom', 'screenshot', 'type', 'press', 'eval'])
 
@@ -158,6 +177,20 @@ export class Bridge {
    * @type {Map<string, { phase: string, since: number, reason: string, signals: string[], digest: string }>}
    */
   #states = new Map()
+  /**
+   * Which web-reach mode each session is in (TICKET-070), and who chose it.
+   *
+   * On the host for the same reason as `#states`: it has to survive a panel
+   * rebuild, a session switch, and the tab being closed — a conversation that
+   * was put into `watch` mode must still be in it when the panel comes back,
+   * otherwise the agent's policy and the visible state would disagree.
+   *
+   * Bounded by design (a Map keyed by session, one entry each) and dropped when
+   * a session goes away; there are never more entries than conversations a
+   * process ever opened, and each value is two short strings.
+   * @type {Map<string, { mode: string, since: number, source: string }>}
+   */
+  #modes = new Map()
   #server = null
   #port = BRIDGE_PORT
   /** Bearer token every request must carry; minted once per process. */
@@ -386,6 +419,46 @@ export class Bridge {
     }
     if (next.phase === 'taken_over') this.#flushSession(sessionId, 'the user took over while this command was queued')
     this.#wake()
+  }
+
+  /**
+   * Which web-reach mode one session is in (TICKET-070).
+   * @param {string} sessionId - the agent session.
+   * @returns {{ mode: string, since: number, source: string }} the mode and who set it.
+   */
+  modeOf(sessionId) {
+    const entry = this.#modes.get(sessionId)
+    if (entry === undefined) return { mode: DEFAULT_BROWSE_MODE, since: 0, source: '' }
+    return { ...entry }
+  }
+
+  /**
+   * Put one session into a web-reach mode.
+   *
+   * Idempotent on purpose: both the slash command and the header button write
+   * through here, and a user who clicks a button that is already lit must not
+   * reset the "since" clock the panel renders.
+   * @param {string} sessionId - the agent session.
+   * @param {string} mode - `route` or `watch`.
+   * @param {{ source?: string, since?: number }} [detail] - who asked, and when.
+   * @returns {{ mode: string, since: number, source: string }} the mode now in force.
+   */
+  setMode(sessionId, mode, detail = {}) {
+    const wanted = BROWSE_MODES.includes(mode) ? mode : DEFAULT_BROWSE_MODE
+    const previous = this.modeOf(sessionId)
+    if (previous.mode === wanted && previous.since !== 0) return previous
+    const next = {
+      mode: wanted,
+      since: Number.isFinite(detail.since) ? Number(detail.since) : Date.now(),
+      source: typeof detail.source === 'string' ? detail.source : '',
+    }
+    this.#modes.set(sessionId, next)
+    this.note('browse mode', { session: short(sessionId), from: previous.mode, to: next.mode, source: next.source })
+    // A parked poll is how the panel learns about a mode changed from the
+    // agent side (`/browse` in the composer); waking it keeps the button honest
+    // without waiting for the next command.
+    this.#wake()
+    return next
   }
 
   /**
@@ -1014,6 +1087,9 @@ export class Bridge {
           id: sessionId,
           phase: this.stateOf(sessionId).phase,
           since: state.since,
+          // TICKET-070: the web-reach mode rides along, so "is this session in
+          // watch mode?" is answerable from outside the model, next to the phase.
+          mode: this.modeOf(sessionId).mode,
         })),
       })
       return
@@ -1130,7 +1206,55 @@ export class Bridge {
         return
       }
       this.#seen.add(who)
-      send(res, 200, { ok: true, mark: BRIDGE_MARK, state: this.stateOf(who), page: this.pageOf(who) })
+      send(res, 200, {
+        ok: true,
+        mark: BRIDGE_MARK,
+        state: this.stateOf(who),
+        // TICKET-070: the mode is part of "how should this panel look", so the
+        // single-session read carries it too — the header button polls this when
+        // no panel is open and therefore no `/pending` loop is running.
+        mode: this.modeOf(who),
+        page: this.pageOf(who),
+      })
+      return
+    }
+
+    // TICKET-070: the web-reach mode, written by the header button and by the
+    // `/browse` command. A separate route from `/phase` because it is a separate
+    // question: `/phase` says who is driving the page this second.
+    if (route === '/mode' && req.method === 'POST') {
+      const read = await readJsonOrRefuse(req, res)
+      if (!read.ok) return
+      const body = read.body
+      const who = typeof body?.session === 'string' ? body.session : ''
+      if (who === '') {
+        send(res, 400, { ok: false, mark: BRIDGE_MARK, error: 'session is required' })
+        return
+      }
+      this.#seen.add(who)
+      if (body?.mode !== undefined && BROWSE_MODES.includes(String(body.mode)) === false) {
+        send(res, 400, {
+          ok: false,
+          mark: BRIDGE_MARK,
+          error: `mode must be one of ${BROWSE_MODES.join(', ')}`,
+        })
+        return
+      }
+      const mode = this.setMode(who, String(body?.mode ?? DEFAULT_BROWSE_MODE), {
+        source: typeof body?.source === 'string' ? body.source : 'panel',
+        since: Number(body?.since),
+      })
+      send(res, 200, { ok: true, mark: BRIDGE_MARK, mode })
+      return
+    }
+
+    if (route === '/mode' && req.method === 'GET') {
+      const who = url.searchParams.get('session')
+      if (who === null || who === '') {
+        send(res, 400, { ok: false, mark: BRIDGE_MARK, error: 'session is required' })
+        return
+      }
+      send(res, 200, { ok: true, mark: BRIDGE_MARK, mode: this.modeOf(who) })
       return
     }
 
@@ -1174,13 +1298,19 @@ export class Bridge {
       if (pulled.total > 0) this.#logger(`pull ${pulled.total} by ${short(who ?? '?')}`)
       const states = {}
       for (const [sessionId, state] of this.#states) {
-        states[sessionId] = { ...state, phase: this.stateOf(sessionId).phase }
+        states[sessionId] = { ...state, phase: this.stateOf(sessionId).phase, mode: this.modeOf(sessionId).mode }
       }
+      // Modes travel separately from phases: a session can be switched with no
+      // command ever having run (`/browse` in the composer, or the header button
+      // on a panel that was never opened), and the panel still has to light up.
+      const modes = {}
+      for (const [sessionId, entry] of this.#modes) modes[sessionId] = { ...entry }
       send(res, 200, {
         ok: true,
         mark: BRIDGE_MARK,
         sessions: pulled.sessions,
         states,
+        modes,
         approvals: this.#approvalFrames(),
       })
       return

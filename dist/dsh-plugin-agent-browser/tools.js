@@ -10,7 +10,8 @@ import { mkdir, readdir, stat, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { basename, extname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path'
-import { activationPolicy, DEFAULT_ACTIVATION } from './activation.js'
+import { DEFAULT_ACTIVATION } from './activation.js'
+import { stickyShow } from './browse.js'
 import {
   clickClass,
   createGrantBook,
@@ -4559,7 +4560,17 @@ export function createGate(bridge, policy = {}) {
     }
     const activation = readField(policy?.activation, DEFAULT_ACTIVATION)
     const fit = readField(policy?.fitWidth, true) === false ? 'none' : 'width'
-    const options = { show: activationPolicy(activation).show(), fit }
+    // TICKET-070: in collaboration mode `always` means "the panel is already
+    // open", not "yank the sidebar forward for every one of fifty steps". The
+    // demotion lives here because this is the one place that decides how much a
+    // command may disturb the layout; `dispatch` still honours all three values.
+    let mode = 'route'
+    try {
+      mode = bridge?.modeOf?.(sessionId)?.mode ?? 'route'
+    } catch {
+      mode = 'route'
+    }
+    const options = { show: stickyShow(activation, mode), fit }
     if (signal !== undefined) options.signal = signal
     return bridge.request(sessionId, type, params, timeoutMs, options)
   }

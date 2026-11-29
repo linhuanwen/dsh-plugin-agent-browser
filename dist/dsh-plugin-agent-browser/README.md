@@ -60,6 +60,9 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
     evalEnabled: true
     claimBrowserUse: true
     routing: off
+    trigger:
+      mode: hard
+      sites: []
     bridge:
       port: 0
       requestTimeoutMs: 20000
@@ -103,6 +106,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | `evalEnabled` | boolean | `true` | 即时 | 是否允许 `browser_eval` 在页面里跑任意 JS；关掉后该工具报 `eval_disabled`。给不可信页面建议关 |
 | `claimBrowserUse` | boolean | `true` | 即时 | 占用宿主的 `browserUse` 互斥槽，避免第二个浏览器提供者同时驱动页面；宿主没有该接缝时自动降级 |
 | `routing` | `off` \| `auto` \| `on` | `off` | 即时 | 往 Agent 的系统提示词里加一段"什么时候该用本插件"的分流说明。**由人决定开不开**：默认 `off` 什么都不加；`auto` 只在检测到**另一套浏览器工具**（`pilot_*` 或面板版 `browser_navigate` 等）时才加；`on` 总是加。见下文「和别的浏览器工具共存」 |
+| `trigger.mode` | `hard` \| `hint` \| `off` | `hard` | 即时 | 后台联网的规则。`hard` = 往提示词写判定规则，并且当模型对清单内站点调用内置的 `web_fetch` 时**在宿主侧拒绝**（请求不会发出），错误里指明改用 `browser_open`；`hint` = 只写规则不拦；`off` = 1.5.x 行为。见下文「后台联网：什么时候必须开浏览器」 |
+| `trigger.sites` | 字符串数组 | `[]` | 改后重载 | 必须直接开浏览器的站点。空 = 内置 17 条（实测裸 HTTP 拿不到正文的站）；**非空即整表替换**（想删掉某一条就把剩下的全写进来）。条目写 `host` 或 `host/path`，裸主机名同时覆盖其子域 |
 | `bridge.port` | 整数 ≥ 0 | `0` | 改后重载 | 面板通道端口；`0` = 系统分配（推荐，双实例不冲突）。一般不需要改 |
 | `bridge.requestTimeoutMs` | 整数 ≥ 1 | `20000` | 改后重载 | 单条命令的默认超时 |
 | `limits.navigationTimeoutMs` | 整数 ≥ 1 | `45000` | 改后重载 | `browser_open` 等待页面加载的上限 |
@@ -127,7 +132,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 要点：
 
-- **标"即时"的字段**（前五个：`activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing`，以及 `approvals.mode`）改动后不用重启插件，下一条命令就按新值走（面板在被接管时也不会被打断）。
+- **标"即时"的字段**（前五个：`activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing`、`trigger.mode`，以及 `approvals.mode`）改动后不用重启插件，下一条命令就按新值走（面板在被接管时也不会被打断）。
 - **标"改后重载"的字段**改动后插件会自动重载一次：桥重启、在飞命令失败、面板标签保留。不要频繁改这些字段。
 - 拒绝类策略（scheme / 扩展名 / 大小 / 会话名单 / eval 开关）统一在 `plugin/policy.js` 里判定，错误都带稳定 code（`scheme_rejected`、`download_rejected`、`eval_disabled`、`session_not_allowed` 等），见 `docs/tickets/024-policy-guards.md`。
 
@@ -153,6 +158,30 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 右栏没显示时面板标签拿不到页面（DSH 侧栏的结构限制），所以"后台静默跑一个看不见的浏览器"不存在；`manual` 只是把这个失败提前并说清楚。
 
+## 两种联网形态：协作浏览 / 后台搜索
+
+同一个对话可以有两种上网姿势，用一个开关切换。默认是**后台搜索**，因为它便宜。
+
+| | 后台搜索（`route`，默认） | 协作浏览（`watch`） |
+|---|---|---|
+| 优先用什么 | `web_fetch` / `web_search`，浏览器是例外 | 浏览器面板是主工具，能用就用 |
+| 面板 | 只在需要前端渲染/登录/截图时开 | 开着，并且尽量保持可见 |
+| 提示词 | 后台规则（见下一节「后台联网」） | 协作说明；后台的站点拦截同时失效 |
+| 适合 | 查资料、核对事实、批量读文档 | 找地图、比对页面、你全程盯着看 |
+
+**怎么切**（两边等价，写的是同一份状态）：
+
+- 会话标题旁的小按钮：`后台搜索` ⇄ `协作浏览`。点成「协作浏览」会顺手把面板展开；再点一次回后台。
+- 斜杠命令 `/browse`（进协作）、`/browse off`（回后台）、`/browse watch` 同 `/browse`。拼错会报 `unknown argument`，不会误翻。
+
+开关只改三件事：提示词换成哪一段、`web_fetch` 的后台拦截是否生效、面板对布局的打扰程度。**不改工具表，不改接管状态机，不改审批策略。** 状态按会话记，不同对话互不影响；它**不落盘**——重启 DSH 后回到后台模式，再点一次即可（丢了的代价只是再点一下，见 `docs/decisions/012-browse-mode-switch.md`）。
+
+协作模式下 `activation: always` 会被自动降为「没开就开一次、开着就别动」，否则五十步的任务会五十次把侧栏抢到最前。这个降级只对浏览器工具生效，你配置的 `manual` 仍然是 `manual`。
+
+**人一碰就让位**：你在面板里按下鼠标、敲键盘、粘贴或开始拖拽，Agent 立刻转进「你已接管」，此后它的点击/输入/导航全被拒绝（读动作仍可用），直到你点「交还 Agent」。滚动和悬停**不算**接管——滚一屏看内容是阅读，不是动手。`browser_pick` 点选期间的那一次点击也不算。
+
+想知道当前是哪种：`/dsh-agent-browser/health` 的 `states[].mode`（以及任何时刻都能读的 `/dsh-agent-browser/pending` 的 `modes`）。
+
 ## 该用哪个工具
 
 优先用便宜的；只有"需要身份、需要看见、需要动手、需要留证据"才开浏览器面板。
@@ -168,6 +197,28 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | 打开失败、链接过期、站点下架 | 先用 `web_search` 找同站替代入口 | Agent 只给候选、不自动打开；也可以打开 `searchFallback` 让失败错误里直接附上同站候选（默认关，按次计费，见「配置」） |
 
 详细论证与计费警示见仓库内 `docs/design/web-tools-and-agent-browser.md`。
+
+### 后台联网：什么时候必须开浏览器（`trigger`）
+
+上面那张表是"选定工具后怎么用"，这一节管的是更前面一步：**这条 URL 到底该不该浪费一次 `web_fetch`**。有些站点裸 HTTP GET 拿到的只是前端外壳（4–54 个可见字符）、验证页或登录页，`web_fetch` 这一趟注定白跑，而模型很容易把"加载中…"当成页面内容往下推理。
+
+`trigger.mode` 的三档：
+
+| 档位 | 提示词 | 拦截 | 适合 |
+|---|---|---|---|
+| `hard`（默认） | 写 | 对清单内站点的 `web_fetch` **在宿主侧拒绝**，请求不会发出 | 想要"绝不白跑" |
+| `hint` | 写 | 不拦 | 想先观察效果，或站点清单你不确定 |
+| `off` | 不写 | 不拦 | 回到 1.5.x |
+
+拦截只针对**内置的 `web_fetch`**（宿主的联网工具），本插件的 `browser_*` 一概不拦——读路径绝不设卡，否则一次误判就能把任务卡死。被拒时的错误会写明：请求**未发出**、改用 `browser_open`、以及"这条清单项可能过期"。**同一个会话在同一条清单项上被拒两次之后，第三次放行**——清单是 2026-11-29 的实测快照，站点随时可能改版，代价应该是"多试一次"，不是"任务做不完"。
+
+另有一条自动降级：`activation: manual` 且当前没有活面板时，拒绝就等于让你无路可走，此时不拦。
+
+`trigger.sites` 为空时用内置 **17 条**（地图 5：百度/高德/腾讯/必应地图/天地图；电商票务 8：12306/1688/拼多多/抖音/飞猪/网易严选/唯品会/闲鱼；验证墙 1：大众点评；登录墙 3：微博/小红书/知乎）。**非空即整表替换**——例如只想保留地图和登录墙，就把那 8 条写进去。条目写 `host` 或 `host/path`，裸主机名同时覆盖子域，路径前缀按段对齐（`cn.bing.com/maps` 不会误伤 `/mapsearch`）。
+
+「规则生效了没有」可以直接查：`GET /health` 的 `trigger` 字段会给出 `{ mode, sites, source, injected, order }`，`source` 说明用的是内置清单还是你的清单。
+
+完整判定顺序、失败升级与禁止清单见仓库内 `docs/design/browser-trigger-rules.md`，为什么做成硬规则见 `docs/decisions/011-browser-trigger-hard-rules.md`。
 
 ### 和别的浏览器工具共存（`routing`）
 
@@ -249,6 +300,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 点 **「我来接管」** 之后，Agent 的 `open/click/drag/type/press/eval` 全部会被拒绝（`browser_snapshot` 仍然可用，它要能看见你做了什么）。点 **「交还 Agent」** 时，面板会先截一张图，把「你不在时发生了什么」压缩成一行摘要交给 Agent，它下一次快照就能读到。
 
+**不点按钮也算接管**：只要你在面板里按下鼠标、敲键盘、粘贴或开始拖拽，插件就知道你动手了，自动切到「你已接管」，Agent 随即停手——不用先点按钮。滚动和悬停不算（那是在看，不是在操作），`browser_pick` 点选期间的那一次点击也不算。同一次手势里连续的按键只上报一次（400ms 抑制），不会刷屏。接管后不会自动过期，Agent 会一直等着，直到你点「交还 Agent」；期间它的读动作照常。
+
 遇到 Cloudflare / reCAPTCHA 这类人机验证，插件**只检测、不绕过**：页面内会画一圈红框提示你，徽章转成「等待你处理」，你手动点完再交还。Agent 的调用会拿到 `needs_human`，它应当把控制权交给你而不是硬试。
 
 ## 写动作确认（`approvals`，默认开启）
@@ -317,6 +370,9 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 - DSH 窗口在后台（或最小化）时，Chromium 不绘制也不接收合成输入：这时点击会"没反应"、截图会超时。把窗口切到前台即可。
 - 密码框内容永不进入对话；本地服务只监听 `127.0.0.1`，只读，仅当前工作区，且需要每进程令牌。
 - 相位（接管/验证）存在内存里，重装插件或重启 DSH 后回到空闲。
+- **联网形态（`route`/`watch`）同样只活在当前宿主进程**：换会话、重建面板都会保留，但 DSH 重启后回落到 `route`。想让它跟着对话走需要把状态写进会话日志，宿主目前没有给外部插件开这条通道（见 `docs/decisions/012-browse-mode-switch.md`）。
+- 「人一碰就让位」靠页面里监听 trusted 输入再 `console.warn` 上报，因此**只对注入了 `guards.js` 的页面有效**：`about:blank`、`chrome-error://`、跨域 iframe 内部不算。密钥事件（`keydown`）不带内容，只报类型。
+- 切模式会改写系统提示词的一段，**那一次调用要重算 KV 前缀**；切一次付一次，不要来回抖。
 - `browser_click({ selector })` 会挑一个**真的能点到**采样点；整块被盖住的控件（例如只露几像素的叠卡）不猜，直接报 `occluded` 并给出遮挡者名字。这类控件先用 `browser_hover` 让它展开，再点里面的按钮。
 - `browser_download` 默认走 host 侧 `fetch`，**不带页面 Cookie**：需要登录态才能下载的链接会拿到登录页而不是文件（结果里的 `mime` / `finalUrl` 能看出来）。开启 `downloads.pageSession` 后可用 `withPageSession: true` 让面板页面带自己的 Cookie 读取（只对同源或站点放行 CORS 的文件有效，CSP 可能拦；命中登录页会被识别成 `text/html` 并拒绝；回执 `via: "page-session"`）。
 - "点了"不等于"页面动了"：会触发导航的点击（`target=_blank`、表单提交）在按下后比对 URL；没动就回 `navigated: false` 并说明可能被页面脚本接走了——这时别把"点到了"当成"成功了"。

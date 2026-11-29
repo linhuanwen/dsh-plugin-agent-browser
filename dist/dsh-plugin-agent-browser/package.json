@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-agent-browser",
-  "version": "1.5.33",
+  "version": "2.0.0",
   "description": "A real browser panel in the DSH right sidebar that the agent can drive with browser_* tools, and the user can take over at any time.",
   "private": false,
   "license": "MIT",
@@ -20,6 +20,8 @@
     "approvals.js",
     "config.js",
     "activation.js",
+    "trigger.js",
+    "browse.js",
     "bridge.js",
     "tools.js",
     "downloads.js",

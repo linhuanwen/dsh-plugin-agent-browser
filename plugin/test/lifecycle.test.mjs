@@ -157,12 +157,16 @@ test('discovery waits for the web server and resolves the connection per request
     },
   }
   applyAgentBrowser(ctx, {}, { Bridge: fakeBridge(order), StaticSites: fakeSites(order), createTools: fakeTools, logger })
-  assert.equal(waits.length, 1, 'must wait for webServer instead of giving up')
-  assert.deepEqual(waits[0].deps, ['webServer'])
+  // The plugin now injects more than one service (`webServer` for discovery,
+  // `commands` for `/browse`), so the assertion is by dependency rather than by
+  // position or count.
+  const waiting = waits.find((entry) => entry.deps.includes('webServer'))
+  assert.ok(waiting, 'must wait for webServer instead of giving up')
+  assert.deepEqual(waiting.deps, ['webServer'])
   assert.equal(route, null, 'nothing to register before the server exists')
 
   const effects = []
-  waits[0].callback({ get: () => server, effect(callback) { effects.push(callback()) } })
+  waiting.callback({ get: () => server, effect(callback) { effects.push(callback()) } })
   assert.ok(route, 'the route is registered once the server appears')
   assert.equal(route.kind, 'exact')
   assert.equal(route.path, '/agent-browser/discovery')

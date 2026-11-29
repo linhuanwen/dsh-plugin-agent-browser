@@ -9,10 +9,10 @@
 `dsh-plugin-agent-browser` · DSH 桌面端插件
 
 <p>
-  <img alt="version 1.5.33" src="https://img.shields.io/badge/version-1.5.33-2563eb?style=flat-square" />
+  <img alt="version 2.0.0" src="https://img.shields.io/badge/version-2.0.0-2563eb?style=flat-square" />
   <img alt="DSH 0.2.2 - 0.3.0" src="https://img.shields.io/badge/DSH-0.2.2%20~%200.3.0-1d4ed8?style=flat-square" />
-  <img alt="17 tools" src="https://img.shields.io/badge/tools-17-0f766e?style=flat-square" />
-  <img alt="521 tests passed" src="https://img.shields.io/badge/tests-521%20passed-16a34a?style=flat-square" />
+  <img alt="20 tools" src="https://img.shields.io/badge/tools-20-0f766e?style=flat-square" />
+  <img alt="548 tests passed" src="https://img.shields.io/badge/tests-548%20passed-16a34a?style=flat-square" />
   <img alt="platform Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-475569?style=flat-square" />
   <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-0284c7?style=flat-square" />
 </p>
@@ -98,7 +98,7 @@ DSH 桌面端本来就能开网页：你点开、你操作。这个插件补的�
 
 ```text
 plugin_manager action: install_bundle
-                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-1.5.33.tgz
+                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-2.0.0.tgz
 ```
 
 ### 3. 打开面板
@@ -197,7 +197,7 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 
 | 分组 | 能改什么 | 保存后 |
 |---|---|---|
-| 行为 | 面板自动打开（`activation`）/ 系统提示词路由段（`routing`）/ 导航后缩到面板宽度 / 占用 browserUse 槽 / 允许 `browser_eval` | 立即生效，下一次工具调用就按新值走 |
+| 行为 | 面板自动打开（`activation`）/ 系统提示词路由段（`routing`）/ 后台联网规则（`trigger.mode`）/ 导航后缩到面板宽度 / 占用 browserUse 槽 / 允许 `browser_eval` | 立即生效，下一次工具调用就按新值走 |
 | 预算 | 导航超时、快照默认字符上限、`eval` 上限 | 插件重载约 1–2 秒，面板自动重连 |
 | 下载 | 下载目录、单文件上限、额外禁用的扩展名 | 同上 |
 | 搜索兜底 | 导航失败时是否附同站候选、候选条数 | 同上 |
@@ -239,6 +239,7 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 | `evalEnabled` | `true` | 是否允许 `browser_eval` 在页面里跑任意 JS；不可信页面建议关 |
 | `searchFallback.enabled` | `false` | 导航失败时附上同站候选（按次计费，默认关，绝不自动打开） |
 | `approvals.mode` | `first-touch` | 写动作（输入、提交、下载、脚本）在同站点第一次出现时问一次；`off` 回到 1.4.x 的直接执行 |
+| `trigger.mode` | `hard` | 后台联网规则：`hard` 让清单内站点的 `web_fetch` 直接失败并改用 `browser_open`；`hint` 只写提示词；`off` 回到 1.5.x。清单见 `trigger.sites`（空 = 内置 17 条） |
 | `approvals.timeoutMs` | `30000` | 确认条等待时长，超时按「拒绝」处理，不执行 |
 | `approvals.sensitiveSites` | `[]` | 这些站点每次都问，即使选过「本会话允许本站」 |
 | `dialogs.mode` | `record` | 页面 `alert/confirm/prompt` 默认被拦截并记录（`confirm` 答否、`prompt` 答取消），页面不冻结；`off` 恢复原生弹窗（会冻结到人点掉） |
@@ -296,7 +297,7 @@ screenshots/    运行截图 —— 案例证据与复跑留档
 | [为什么不复用官方浏览器工具](docs/design/browser-use-contract.md) | 48 行互斥锁、MCP provider、三条路线对比 |
 | [技术规格](docs/spec/001-agent-browser-plugin-spec.md) | 工具契约、状态机、快照格式、安全边界 |
 | [官方对齐规格](docs/spec/002-official-alignment-spec.md) | B1–B11 / M1–M5 / U1–U7 与版本线 1.1.0–1.4.3 |
-| [决策记录](docs/decisions/README.md) | 10 篇：通道选型、为什么不用 CDP、动态端口与令牌、首次写动作确认…… |
+| [决策记录](docs/decisions/README.md) | 11 篇：通道选型、为什么不用 CDP、动态端口与令牌、首次写动作确认、后台浏览器触发硬规则…… |
 | [取证与验收](docs/cases) | 探针结果、快照引擎、接管、打包、spec 审计、五套案例集（含首写确认 F1–F12） |
 | [ticket 列表](docs/tickets) | 68 张，含失败模式与验收证据（索引见 `docs/README.md`） |
 | [发布说明](docs/release/release-notes-1.5.md) | 1.5.x 产物、行为变化、未验证项、回滚 |

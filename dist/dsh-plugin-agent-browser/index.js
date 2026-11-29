@@ -58,6 +58,21 @@ export const Config = z.object({
     .description('Add a routing paragraph to the agent system prompt: off (the default), auto (only when another browser tool set is loaded), or on.')
     .volatile(),
 
+  // TICKET-069: the reverse rule. `routing` says when the panel is the right
+  // tool; this says when the cheap text path is the wrong one. `mode` is
+  // volatile (the next step obeys a change), `sites` is data and reloads.
+  trigger: z.object({
+    mode: z.string()
+      .default(DEFAULTS.trigger.mode)
+      .description('Background-mode web rule: hard (refuse the one web_fetch that is known to return an empty shell, and tell the agent to use browser_open), hint (only write the rule into the prompt), or off (1.5.x behaviour).')
+      .volatile(),
+    sites: z.array(z.string())
+      .default([])
+      .description('Sites that must go straight to browser_open. Empty means the built-in list of 17 measured sites; any non-empty list replaces it wholesale. Entries are host or host/path prefixes.'),
+  })
+    .default({})
+    .description('When a plain web_fetch is a waste: the browser-only site list and how strictly it is enforced (TICKET-069).'),
+
   bridge: z.object({
     port: z.natural()
       .default(DEFAULTS.bridge.port)

@@ -21,6 +21,9 @@ test('an empty row resolves to the 1.1.x behaviour', () => {
     limits: { navigationTimeoutMs: 45_000, snapshotMaxChars: 8000, evalMaxChars: 8000 },
     downloads: { dir: 'downloads', maxBytes: 50 * 1024 * 1024, extraBlockedExtensions: [], pageSession: false },
     static: { maxBytes: 32 * 1024 * 1024 },
+    // TICKET-069: background mode ships hard, with the built-in site list
+    // selected by an empty array rather than copied into the row.
+    trigger: { mode: 'hard', sites: [] },
     sessions: { allowlist: [] },
     // TICKET-027: the search fallback ships off; a row without the group must
     // not turn it on.

@@ -15,3 +15,5 @@
 | 008 | [008-auth-dynamic-port.md](008-auth-dynamic-port.md) | 动态端口 + 每进程令牌 + 宿主发现路由 | 已定并实现 |
 | 009 | [009-web-tools-division-of-labor.md](009-web-tools-division-of-labor.md) | 不新增搜索工具；搜索引擎只当失败路径的 URL 解析器 | 已定（失败换路待 TICKET-027） |
 | 010 | [010-first-touch-approval.md](010-first-touch-approval.md) | 共用浏览器的默认信任姿势：站点级首次写动作确认 | 已定（SPEC-003 / TICKET-037–039） |
+| 011 | [011-browser-trigger-hard-rules.md](011-browser-trigger-hard-rules.md) | 后台模式的浏览器触发做成硬规则 + 可配置清单，不只是提示词 | 已定并实现 |
+| 012 | [012-browse-mode-switch.md](012-browse-mode-switch.md) | 两种联网形态做成一个会话级开关，不做两个 agent preset | 已定并实现 |

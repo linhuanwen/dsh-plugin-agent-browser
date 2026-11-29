@@ -10,6 +10,7 @@
 | --- | --- |
 | [browser-use-contract.md](design/browser-use-contract.md) | 为什么不复用 DSH 官方的浏览器工具：48 行互斥锁、MCP provider、三条路线对比 |
 | [web-tools-and-agent-browser.md](design/web-tools-and-agent-browser.md) | `web_search` / `web_fetch` / 侧栏浏览器三层怎么分工，什么时候该用哪一层 |
+| [browser-trigger-rules.md](design/browser-trigger-rules.md) | 后台模式下**什么条件**才调浏览器：六步判定、17 站点「必然要浏览器」清单、失败升级与禁止清单（27 站实测） |
 | [official-docs-review.md](design/official-docs-review.md) | 对着官方文档逐条核对的记录（含 file:line 引用） |
 
 ## spec/ —— 契约
@@ -24,7 +25,7 @@
 
 ## decisions/ —— 为什么要这样选
 
-10 篇短记录，每篇一个取舍（通道选型、不用 CDP、动态端口与令牌、单一包三种角色、站点级首次写动作确认……），索引见 [decisions/README.md](decisions/README.md)。
+12 篇短记录，每篇一个取舍（通道选型、不用 CDP、动态端口与令牌、单一包三种角色、站点级首次写动作确认、后台浏览器触发硬规则、会话级联网形态开关……），索引见 [decisions/README.md](decisions/README.md)。
 
 ## cases/ —— 取证与案例
 
@@ -74,7 +75,7 @@
 | [2026-11-29-iframe-direct-probe.md](research/2026-11-29-iframe-direct-probe.md) | iframe 直连探针：同源帧为何可以（`contentDocument` 在页面侧可读）、跨域帧为何不行（同源策略 + `<webview>` 只作用主框架 + 宿主只暴露 acquire/release/bind），以及向上游要 `webContents.mainFrame.frames` 探针的建议 |
 | [2026-11-24-browser-automation-competitive-report.md](research/2026-11-24-browser-automation-competitive-report.md) | 5 个同类项目（BrowserSkill / browserpaw / browser-mcp / browser-automation / dsh-browser-cdp）的横评，与我们护城河和短板的对照，P0–P2 建议与两周清单 |
 
-## tickets/ —— 68 张工单
+## tickets/ —— 70 张工单
 
 按时间编号，每张记录一个失败模式、根因与验收证据。分段索引（逐张状态见 `PROGRESS.md` 的能力台账）：
 
@@ -87,7 +88,9 @@
 | 037–043 | [037-first-touch-approval.md](tickets/037-first-touch-approval.md) ~ [043-approval-live-acceptance.md](tickets/043-approval-live-acceptance.md) | 首次写动作确认的实现拆分（host 判定 / 面板确认条 / 配置与案例 / 真机验收）、白屏收口、JS 弹窗、effect 三态 |
 | 044–049 | [044-browser-wait.md](tickets/044-browser-wait.md) ~ [049-console-tail.md](tickets/049-console-tail.md) | `browser_wait`、快照 `loc=`、`cursor` 续读、`browser_upload`、寻址滚动、console 尾巴 |
 | 050–059 | [050-tabs.md](tickets/050-tabs.md) ~ [059-fill.md](tickets/059-fill.md) | 标签页、network 尾巴、拖拽、点选/框选、可见反馈、动作时间线、页面阅读、文件索引、表单批量填写 |
-| 060–068 | [060-batch-upload.md](tickets/060-batch-upload.md) ~ [068-zoom-input-coordinates.md](tickets/068-zoom-input-coordinates.md) | 批量上传/下载、快照预算、Cookie 下载探针、多标签定向、页面登录态下载、取消传播、iframe 直连、缩放输入坐标修复 |
+| 060–069 | [060-batch-upload.md](tickets/060-batch-upload.md) ~ [069-browser-trigger-rules.md](tickets/069-browser-trigger-rules.md) | 批量上传/下载、快照预算、Cookie 下载探针、多标签定向、页面登录态下载、取消传播、iframe 直连、缩放输入坐标修复、后台浏览器触发硬规则 |
+| 070 | [070-browse-mode-switch.md](tickets/070-browse-mode-switch.md) | 会话级「协作浏览 / 后台搜索」开关：宿主侧模式表、两段互斥提示词、`/browse`、会话头部按钮、人一碰就让位 |
+
 ## release/ —— 上线与发布
 
 | 文件 | 讲什么 |
@@ -96,6 +99,7 @@
 | [launch-report-1.4.13.md](release/launch-report-1.4.13.md) | 1.4.13 Windows 首发的上线报告与签字 |
 | [release-notes-1.4.md](release/release-notes-1.4.md) | 1.4.x 的产物、行为变化、未验证项与回滚 |
 | [release-notes-1.5.md](release/release-notes-1.5.md) | 1.5.x 累积发布说明：1.5.0 信任闸门版（验证墙漏报修复 + 首次写动作确认）、1.5.4 写动作三态、1.5.5–1.5.25 阶段 B 能力（wait/loc/cursor/upload/寻址滚动/console 与 network 尾巴/标签页/拖拽/点选与框选/可见反馈/动作时间线/页面阅读/文件索引） |
+| [release-notes-2.0.md](release/release-notes-2.0.md) | **2.0.0 发布说明**：后台浏览器触发硬规则（`trigger`）+ 会话级联网形态开关（`route`/`watch`）、行为变化、边界与回滚 |
 | [1.5-final-report.md](release/1.5-final-report.md) | **1.5 线结项报告**：能力矩阵（20 工具/21 错误码/26 配置/521 例）、边界与已知风险（含 R1 帧点击）、证据索引、版本产物表、全线回归结果与下一步建议 |
 | [g3-ptc-prompt.md](release/g3-ptc-prompt.md) / [g3-ptc-result.md](release/g3-ptc-result.md) | G3 PTC 冒烟门的提示词与执行结果 |
 | [profile-install-baseline.txt](release/profile-install-baseline.txt) | 装机事故前的依赖基线快照 |

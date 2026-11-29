@@ -13,6 +13,7 @@
  * truth for both the schema and the runtime fallback.
  */
 import { DEFAULT_ACTIVATION } from './activation.js'
+import { DEFAULT_TRIGGER_MODE, normalizeSitePattern, normalizeTriggerMode } from './trigger.js'
 
 /** Defaults for every configurable value; the schema reads from here too. */
 export const DEFAULTS = Object.freeze({
@@ -25,6 +26,13 @@ export const DEFAULTS = Object.freeze({
   // operator's decision, so it is opt-in); 'auto' = add it only when another
   // browser tool set is loaded; 'on' = always. See `registerRoutingPrompt`.
   routing: 'off',
+  trigger: Object.freeze({
+    // TICKET-069: 'hard' refuses the one `web_fetch` call known to be wasted,
+    // 'hint' only writes the paragraph, 'off' is the 1.5.x behaviour.
+    mode: DEFAULT_TRIGGER_MODE,
+    // Empty = the built-in 17-site list; non-empty replaces it wholesale.
+    sites: Object.freeze([]),
+  }),
 
   bridge: Object.freeze({
     // 0 = let the OS pick; a fixed port collides with a second DSH instance and
@@ -105,6 +113,12 @@ export const DEFAULTS = Object.freeze({
 export const DEFAULT_ROUTING = DEFAULTS.routing
 
 /**
+ * The default for the `trigger.mode` field, exported on its own for the same
+ * reason as `DEFAULT_ROUTING`.
+ */
+export const DEFAULT_TRIGGER = DEFAULTS.trigger.mode
+
+/**
  * Read a value that may be either plain data (non-volatile field) or a volatile
  * reference (`schema.volatile()` parses into an object exposing `.get()`).
  *
@@ -177,7 +191,7 @@ function oneOf(value, fallback, allowed, name) {
  * than coerced. The schema normally catches those first — this is the second
  * line of defence for a config assembled by hand in a test or a probe.
  * @param {object} [config] - the loader row's `config`.
- * @returns {{ bridge: object, limits: object, downloads: object, static: object, sessions: object, searchFallback: object, approvals: object, dialogs: object, feedback: object, tabs: object, cancel: object }}
+ * @returns {{ bridge: object, limits: object, downloads: object, static: object, sessions: object, searchFallback: object, approvals: object, dialogs: object, feedback: object, tabs: object, cancel: object, trigger: object }}
  */
 export function normalizeConfig(config = {}) {
   const row = config ?? {}
@@ -187,6 +201,7 @@ export function normalizeConfig(config = {}) {
   const site = row.static ?? {}
   const sessions = row.sessions ?? {}
   const fallback = row.searchFallback ?? {}
+  const trigger = row.trigger ?? {}
   return {
     bridge: {
       port: natural(bridge.port, DEFAULTS.bridge.port, 'bridge.port'),
@@ -205,6 +220,17 @@ export function normalizeConfig(config = {}) {
     },
     static: {
       maxBytes: natural(site.maxBytes, DEFAULTS.static.maxBytes, 'static.maxBytes'),
+    },
+    trigger: {
+      // `mode` may arrive as a volatile reader, so it is unwrapped first.
+      // An unknown value falls back to `hard` rather than throwing: the schema
+      // already refuses nonsense, and this is the second line of defence.
+      mode: normalizeTriggerMode(readField(trigger.mode, DEFAULT_TRIGGER)),
+      // Entries are validated here, not at match time: a typo in the list must
+      // fail the load with the offending entry named, not silently never match.
+      sites: trigger.sites === undefined || trigger.sites === null
+        ? [...DEFAULTS.trigger.sites]
+        : texts(trigger.sites, [...DEFAULTS.trigger.sites], 'trigger.sites').map((entry) => normalizeSitePattern(entry)),
     },
     sessions: {
       allowlist: texts(sessions.allowlist, [...DEFAULTS.sessions.allowlist], 'sessions.allowlist'),

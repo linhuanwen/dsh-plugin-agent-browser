@@ -13,16 +13,18 @@
  * the collected failures surface as one `AggregateError`.
  */
 import { DEFAULT_ACTIVATION } from './activation.js'
+import { registerBrowseCommand, registerBrowsePrompt } from './browse.js'
 import { BRIDGE_MARK, BRIDGE_PREFIX, Bridge } from './bridge.js'
 import { normalizeConfig, readField } from './config.js'
 import { DEFAULT_ROUTING } from './config.js'
 import { ERROR_CODES, HARNESS_ERROR_BASE } from './errors.js'
 import { createPolicy } from './policy.js'
 import { StaticSites } from './static.js'
+import { DEFAULT_TRIGGER_MODE, decideFetch, TRIGGER_RETRY_LIMIT, triggerState, triggerText } from './trigger.js'
 import { createTools, feedbackSource, guardsSource, pageDownloadSource, snapshotSource } from './tools.js'
 
 /** Bumped whenever the host half changes, so a reload can be told apart from a cache. */
-export const HOST_REV = 38
+export const HOST_REV = 40
 
 /**
  * Fields the settings page may edit, and whether saving one reloads the plugin.
@@ -38,6 +40,9 @@ export const CONFIG_FIELDS = Object.freeze({
   evalEnabled: 'volatile',
   claimBrowserUse: 'volatile',
   routing: 'volatile',
+  // TICKET-069: `mode` is read per call (flipping it applies to the next step);
+  // `sites` is data and reloads the plugin, like `approvals.sensitiveSites`.
+  trigger: 'restart',
   bridge: 'restart',
   limits: 'restart',
   downloads: 'restart',
@@ -490,6 +495,183 @@ function registerRoutingPrompt(ctx, config, log, publish = () => {}) {
 }
 
 /**
+ * Name and slot of the trigger paragraph (TICKET-069).
+ *
+ * Sorts just above `agent-browser-routing` so the two read as one block: the
+ * routing paragraph says when the panel is the right tool, this one says when
+ * the cheap text path is the wrong one.
+ */
+export const TRIGGER_SECTION = 'agent-browser-trigger'
+
+/** Order of the trigger paragraph: right after the routing paragraph. */
+export const TRIGGER_ORDER = ROUTING_ORDER + 1
+
+/**
+ * The decision behind this step's trigger paragraph, and the answer `/health`
+ * gives to "is the rule actually in play?".
+ * @param {object} [config] - the loader row's config; `trigger.mode` may be a reader.
+ * @param {{ background?: boolean }} [session] - per-session mode, once it exists.
+ * @returns {{ mode: string, sites: number, source: string, injected: boolean, order: number }} state.
+ */
+export function triggerPromptState(config, session = {}) {
+  const state = triggerState({
+    mode: readField(config?.trigger?.mode, DEFAULT_TRIGGER_MODE),
+    sites: config?.trigger?.sites,
+  })
+  // `off` means the operator wants 1.5.x back; a watch-mode session wants the
+  // collaboration paragraph, not this one. Everything else gets the rule.
+  const injected = state.mode !== 'off' && session.background !== false
+  return { mode: state.mode, sites: state.sites.length, source: state.source, injected, order: TRIGGER_ORDER }
+}
+
+/**
+ * Register the trigger paragraph as a system-prompt section.
+ *
+ * Same reasoning as `registerRoutingPrompt`: a description is not enough, and a
+ * section is assembled for every step. The provider runs per assembly, so a
+ * live `trigger.mode` change applies on the next step without a reload.
+ * @param {import('cordis').Context} ctx - plugin context.
+ * @param {object} [config] - the loader row's config; `trigger.mode` may be a reader.
+ * @param {(message: string) => void} log - logger.
+ * @param {(state: object) => void} [publish] - receives each change of the decision.
+ * @param {(sessionId: string) => boolean} [isBackground] - is this session in
+ *   background mode? TICKET-070: the paragraph is background-only, so a
+ *   collaboration session gets the other paragraph instead. Absent = always.
+ * @returns {() => void} disposer; a no-op when the host has no prompt registry.
+ */
+function registerTriggerPrompt(ctx, config, log, publish = () => {}, isBackground = () => true) {
+  const service = ctx?.systemPrompt ?? ctx?.get?.('systemPrompt')
+  if (service === undefined || service === null || typeof service.section !== 'function') {
+    log('no systemPrompt service: the trigger paragraph is skipped')
+    return () => {}
+  }
+  let last = ''
+  /**
+   * The decision for the session being assembled.
+   *
+   * The session comes from the assembly context, not from "whoever ran the last
+   * tool": two conversations can be assembled in the same process, and one of
+   * them may be in collaboration mode.
+   * @param {object} [context] - the assembly context.
+   * @returns {object} the paragraph decision.
+   */
+  const stateFor = (context) => {
+    let sessionId = ''
+    try {
+      sessionId = typeof context?.agent?.id === 'string' ? context.agent.id : ''
+    } catch {
+      sessionId = ''
+    }
+    let background = true
+    try {
+      background = isBackground(sessionId) !== false
+    } catch {
+      background = true
+    }
+    const current = triggerPromptState(config, { background })
+    const key = `${sessionId}|${current.mode}|${current.sites}|${current.source}|${current.injected}`
+    if (key !== last) {
+      last = key
+      try {
+        publish(current)
+      } catch {
+        // Diagnostics are best-effort: /health must never break a step.
+      }
+    }
+    return current
+  }
+  try {
+    const dispose = service.section({
+      name: TRIGGER_SECTION,
+      order: TRIGGER_ORDER,
+      text: (context) => {
+        const current = stateFor(context)
+        if (!current.injected) return ''
+        const resolved = triggerState({
+          mode: readField(config?.trigger?.mode, DEFAULT_TRIGGER_MODE),
+          sites: config?.trigger?.sites,
+        })
+        return triggerText(resolved.sites)
+      },
+    })
+    log(`trigger paragraph registered (mode: ${stateFor(undefined).mode}, ${stateFor(undefined).sites} sites from ${stateFor(undefined).source})`)
+    return () => dispose?.()
+  } catch (error) {
+    log(`could not register the trigger paragraph: ${error?.message ?? error}`)
+    return () => {}
+  }
+}
+
+/**
+ * Build the guard that refuses the one `web_fetch` known to be wasted.
+ *
+ * `ctx.tools.guard` is process-wide, so the name filter is what keeps this from
+ * vetoing anyone else's tools. `web_fetch` belongs to the host's
+ * `dsh-tool-web`, not to this plugin — which is exactly why this guard is
+ * registered separately from `rules.guard` (that one only sees our own names).
+ *
+ * Failures are remembered per session per site so a stale list entry cannot
+ * trap a task: after `TRIGGER_RETRY_LIMIT` refusals the same URL is allowed
+ * through, and the refusal message already says a retry is possible.
+ * @param {object} [config] - the loader row's config; `trigger.mode` may be a reader.
+ * @param {{
+ *   hasClient?: () => boolean,
+ *   activation?: () => string,
+ *   modeOf?: (sessionId: string) => string,
+ * }} [panel] - can a panel render the replacement, and what mode is the session in?
+ * @returns {(exec: object) => (string | undefined)} the guard.
+ */
+export function createTriggerGuard(config, panel) {
+  /** session + site → how many times this session was refused on that site. */
+  const refusals = new Map()
+  const keyOf = (session, site) => `${session}\u0000${site}`
+  return (exec) => {
+    if (String(exec?.name) !== 'web_fetch') return undefined
+    const state = triggerState({
+      mode: readField(config?.trigger?.mode, DEFAULT_TRIGGER_MODE),
+      sites: config?.trigger?.sites,
+    })
+    if (state.mode !== 'hard') return undefined
+    const url = exec?.arguments?.url
+    if (typeof url !== 'string' || url === '') return undefined
+    const session = typeof exec?.agent?.id === 'string' ? exec.agent.id : ''
+    // TICKET-070: this rule is the *background* rule. Under collaboration the
+    // agent is expected to open the panel anyway, so refusing a cheap read that
+    // the user may not even want to watch would be a rule outliving its reason.
+    try {
+      if (panel?.modeOf?.(session) === 'watch') return undefined
+    } catch {
+      // A mode lookup that fails is not a reason to allow or deny: fall through
+      // to the list, which is the older and stricter behaviour.
+    }
+    // A panel-less installation cannot render the replacement, so refusing would
+    // strand the task. `manual` with no live client is the only such case:
+    // under `auto`/`always` `browser_open` can still open one.
+    let available = true
+    try {
+      available = panel?.activation?.() !== 'manual' || panel?.hasClient?.() === true
+    } catch {
+      available = true
+    }
+    const decision = decideFetch(state, { url, panel: available, attempt: 1 })
+    if (decision.refuse !== true) return undefined
+    // Count only refusals: a guard never sees the fetch's result, so "the site
+    // failed twice" is not observable here. Two refusals then a pass is the
+    // honest version of "a stale entry costs one extra try, not the task".
+    const key = keyOf(session, decision.site)
+    const seen = (refusals.get(key) ?? 0) + 1
+    refusals.set(key, seen)
+    if (refusals.size > 200) {
+      // Bounded: a long-lived process must not grow a map per session forever.
+      refusals.clear()
+      refusals.set(key, seen)
+    }
+    if (seen > TRIGGER_RETRY_LIMIT) return undefined
+    return decision.reason
+  }
+}
+
+/**
  * Wire the bridge, the workspace servers and every tool into one effect.
  *
  * @param {import('cordis').Context} ctx - plugin context.
@@ -571,6 +753,9 @@ export function applyAgentBrowser(ctx, config = {}, overrides = {}) {
     hasClient: () => bridge.hasClient(),
     approve: (sessionId, request) => bridge.approve(sessionId, request),
     pageOf: (sessionId) => bridge.pageOf(sessionId),
+    // TICKET-070: the gate decides how much a command may disturb the layout,
+    // and that depends on the session's mode — so it has to be able to ask.
+    modeOf: (sessionId) => bridge.modeOf(sessionId),
   }
 
   const tools = makeTools(ctx, gate, sites, {
@@ -649,6 +834,46 @@ export function applyAgentBrowser(ctx, config = {}, overrides = {}) {
       bridge.setDiagnostics?.({ routing })
       bridge.note('routing paragraph', routing)
     }))
+    // TICKET-070: the conversation-level switch. One paragraph or the other,
+    // never both: `watch` replaces the background rules below, and `route` (the
+    // default) contributes nothing at all because the background rules already
+    // say what to do.
+    disposers.push(registerBrowsePrompt(ctx, (sessionId) => bridge.modeOf(sessionId).mode, log, (browse) => {
+      bridge.setDiagnostics?.({ browse })
+      bridge.note('browse-mode paragraph', browse)
+    }))
+    // TICKET-069: the reverse rule — when *not* to spend a `web_fetch`. Same
+    // mechanism as the routing paragraph on purpose: one way to inject policy,
+    // one place to look when a rule did not take. It asks the bridge whether
+    // this session is in background mode, so the paragraph stands down in
+    // collaboration mode instead of arguing with the one above.
+    disposers.push(registerTriggerPrompt(ctx, config, log, (trigger) => {
+      bridge.setDiagnostics?.({ trigger })
+      bridge.note('trigger paragraph', trigger)
+    }, (sessionId) => bridge.modeOf(sessionId).mode !== 'watch'))
+    // The refusal half. Registered after the tools so `reverse()` removes it
+    // first, and separately from `rules.guard` because that one only filters
+    // this plugin's own names — `web_fetch` is the host's tool.
+    if (typeof ctx.tools.guard === 'function') {
+      try {
+        disposers.push(ctx.tools.guard(createTriggerGuard(config, {
+          activation: () => String(readField(config?.activation, DEFAULT_ACTIVATION)),
+          hasClient: () => bridge.hasClient(),
+          modeOf: (sessionId) => bridge.modeOf(sessionId).mode,
+        })))
+        log('trigger guard registered (browser-only sites refuse web_fetch in background mode)')
+      } catch (error) {
+        failed.push({ name: 'tools.guard(trigger)', error: String(error?.message ?? error) })
+        log(`could not register the trigger guard: ${error?.message ?? error}`)
+      }
+    }
+    // TICKET-070: one way to flip the switch from the composer. It writes the
+    // same per-session map the header button writes, so the two can never
+    // disagree, and the command plane means flipping it costs no model tokens.
+    disposers.push(registerBrowseCommand(ctx, {
+      setMode: (sessionId, mode, detail) => bridge.setMode(sessionId, mode, detail),
+      modeOf: (sessionId) => bridge.modeOf(sessionId),
+    }, log))
     // The tool surface and any ownership clash go out on `/health`: a half-dead
     // plugin is otherwise indistinguishable from a working one from outside.
     bridge.setDiagnostics?.({

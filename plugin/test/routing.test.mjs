@@ -52,6 +52,19 @@ function fakeContext(toolNames, options = {}) {
 
 const fakeTools = () => TOOL_NAMES.map((name) => ({ name }))
 
+/**
+ * The routing paragraph by name.
+ *
+ * The plugin now registers more than one paragraph (routing plus the trigger
+ * rule), so indexing by position would silently start asserting against the
+ * wrong one the moment a third is added.
+ * @param {object[]} sections - captured `systemPrompt.section()` calls.
+ * @returns {object | undefined} the routing section.
+ */
+function routingSection(sections) {
+  return sections.find((section) => section.name === ROUTING_SECTION)
+}
+
 /** Captured `/health` merges and bridge notes, so the decision can be asserted. */
 const reports = []
 
@@ -89,18 +102,19 @@ function apply(ctx, config) {
 test('auto adds the paragraph only when another browser backend is loaded', () => {
   const alone = fakeContext([...TOOL_NAMES])
   apply(alone.ctx, { routing: 'auto' })
-  assert.equal(alone.sections.length, 1)
-  assert.equal(alone.sections[0].text(), '', 'a single-backend profile needs no rule')
+  const aloneSection = routingSection(alone.sections)
+  assert.ok(aloneSection, 'the paragraph is registered even when it renders empty')
+  assert.equal(aloneSection.text(), '', 'a single-backend profile needs no rule')
 
   const competing = fakeContext([...TOOL_NAMES, 'pilot_navigate', 'pilot_snapshot'])
   apply(competing.ctx, { routing: 'auto' })
-  assert.equal(competing.sections[0].text(), ROUTING_TEXT)
+  assert.equal(routingSection(competing.sections).text(), ROUTING_TEXT)
 
   // The panel-browser backend names a different set; detecting only `pilot_`
   // would miss it.
   const panel = fakeContext([...TOOL_NAMES, 'browser_navigate', 'browser_act'])
   apply(panel.ctx, { routing: 'auto' })
-  assert.equal(panel.sections[0].text(), ROUTING_TEXT)
+  assert.equal(routingSection(panel.sections).text(), ROUTING_TEXT)
 })
 
 test('the shipped default is off: no paragraph even next to another backend', () => {
@@ -110,32 +124,33 @@ test('the shipped default is off: no paragraph even next to another backend', ()
   // plugin arguing with it.
   const competing = fakeContext([...TOOL_NAMES, 'pilot_navigate'])
   apply(competing.ctx, {})
-  assert.equal(competing.sections.length, 1, 'the section is still registered, ready to switch on')
-  assert.equal(competing.sections[0].text(), '')
+  assert.ok(routingSection(competing.sections), 'the section is still registered, ready to switch on')
+  assert.equal(routingSection(competing.sections).text(), '')
 })
 
 test('the section is declared where the other tool guidance lives', () => {
   const { ctx, sections } = fakeContext([...TOOL_NAMES, 'pilot_navigate'])
   apply(ctx, {})
-  assert.equal(sections[0].name, ROUTING_SECTION)
-  assert.equal(sections[0].order, ROUTING_ORDER)
+  const section = routingSection(sections)
+  assert.equal(section.name, ROUTING_SECTION)
+  assert.equal(section.order, ROUTING_ORDER)
   assert.ok(ROUTING_ORDER > 3000 && ROUTING_ORDER < 3100, 'between TOOL_COMPUTER_USE and MCP_SERVERS')
 })
 
 test('on forces the paragraph with no competitor, off silences it even with one', () => {
   const forced = fakeContext([...TOOL_NAMES])
   apply(forced.ctx, { routing: 'on' })
-  assert.equal(forced.sections[0].text(), ROUTING_TEXT)
+  assert.equal(routingSection(forced.sections).text(), ROUTING_TEXT)
 
   const silenced = fakeContext([...TOOL_NAMES, 'pilot_navigate'])
   apply(silenced.ctx, { routing: 'off' })
-  assert.equal(silenced.sections[0].text(), '')
+  assert.equal(routingSection(silenced.sections).text(), '')
 })
 
 test('an unknown mode falls back to auto', () => {
   const competing = fakeContext([...TOOL_NAMES, 'pilot_navigate'])
   apply(competing.ctx, { routing: 'definitely-not-a-mode' })
-  assert.equal(competing.sections[0].text(), ROUTING_TEXT)
+  assert.equal(routingSection(competing.sections).text(), ROUTING_TEXT)
 })
 
 test('a host without the prompt service still applies and registers its tools', () => {
@@ -150,7 +165,7 @@ test('the decision is published on /health, with the names that caused it', () =
   apply(competing.ctx, { routing: 'auto' })
   // Reading the paragraph is what republishes after a live change; the first
   // publish happens at registration, before any step is assembled.
-  competing.sections[0].text()
+  routingSection(competing.sections).text()
   const routing = reports.filter((entry) => entry.kind === 'diagnostics')
     .map((entry) => entry.fields.routing)
     .filter(Boolean)
@@ -167,7 +182,7 @@ test('the decision is published on /health, with the names that caused it', () =
   reports.length = 0
   const alone = fakeContext([...TOOL_NAMES])
   apply(alone.ctx, {})
-  alone.sections[0].text()
+  routingSection(alone.sections).text()
   const quiet = reports.filter((entry) => entry.kind === 'diagnostics')
     .map((entry) => entry.fields.routing)
     .filter(Boolean)

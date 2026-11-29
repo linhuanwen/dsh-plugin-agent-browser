@@ -157,11 +157,15 @@ async function withGlobalsAsync(stub, fn) {
 test('install: one set of listeners, revision stamped, driver recorded', () => {
   const stub = dom()
   const result = install(stub, 'human')
-  assert.deepEqual(result, { rev: 5, driver: 'human' })
-  assert.equal(stub.win.__dshGuardRev, 5)
+  assert.deepEqual(result, { rev: 6, driver: 'human' })
+  assert.equal(stub.win.__dshGuardRev, 6)
   assert.equal(stub.win.__dshGuardInstalled, true)
   assert.equal(stub.listeners.get('click').length, 1)
   assert.equal(stub.listeners.get('submit').length, 1)
+  // TICKET-070: the four input events that mean "a person is driving now".
+  for (const type of ['pointerdown', 'keydown', 'paste', 'dragstart']) {
+    assert.equal(stub.listeners.get(type)?.length, 1, `${type} must be watched once`)
+  }
 })
 
 test('install: a second call does not wire another set (no double window.open)', () => {

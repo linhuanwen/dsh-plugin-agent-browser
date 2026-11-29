@@ -82,7 +82,11 @@ test('checkSession allows everyone until an allow list exists', () => {
 
 test('the host guard denies before the body and leaves other tools alone', async () => {
   const order = []
-  let guard = null
+  // The host runs every registered guard (the layers' global ones in
+  // registration order) and stops at the first denial, so the stand-in has to
+  // collect them all: the plugin now registers a policy guard and a trigger
+  // guard, and keeping only the last one would test the wrong thing.
+  const guards = []
   let bodies = 0
   const ctx = {
     logger: { debug() {} },
@@ -97,7 +101,7 @@ test('the host guard denies before the body and leaves other tools alone', async
       },
       guard(fn) {
         order.push('guard')
-        guard = fn
+        guards.push(fn)
         return () => order.push('unguard')
       },
     },
@@ -127,12 +131,16 @@ test('the host guard denies before the body and leaves other tools alone', async
   ]
   applyAgentBrowser(ctx, { sessions: { allowlist: ['s2'] }, bridge: { port: 0 } }, { Bridge, StaticSites: Sites, createTools, logger: () => {} })
 
-  assert.equal(typeof guard, 'function')
+  assert.ok(guards.length >= 1, 'the plugin must register at least the policy guard')
   const tools = createTools()
   // Mimic the host pipeline: a denial means the body is never dispatched.
   const run = async (toolName, agentId, tool = tools.find((entry) => entry.name === toolName)) => {
-    const exec = { name: toolName, agent: { id: agentId } }
-    const denial = guard(exec)
+    const exec = { name: toolName, agent: { id: agentId }, arguments: {} }
+    let denial
+    for (const fn of guards) {
+      denial = fn(exec)
+      if (denial !== undefined) break
+    }
     if (denial !== undefined) return denial
     await tool.execute()
     return undefined

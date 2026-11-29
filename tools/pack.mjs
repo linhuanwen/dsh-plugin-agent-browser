@@ -33,6 +33,8 @@ const COPY = [
   'approvals.js',
   'config.js',
   'activation.js',
+  'trigger.js',
+  'browse.js',
   'bridge.js',
   'tools.js',
   'downloads.js',

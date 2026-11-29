@@ -43,7 +43,7 @@
  * @returns {{ rev: number, driver: string }} what was installed
  */
 function dshGuards(driver, options) {
-  var REV = 5
+  var REV = 6
   var NAV_TARGETS = { _self: true, _top: true, _parent: true }
   var input = options || {}
   if (input.dialogs === 'off' || input.dialogs === 'record') window.__dshDialogsMode = input.dialogs
@@ -391,6 +391,96 @@ function dshGuards(driver, options) {
     return null
   }
 
+  // ------------------------------------------------------------- human input
+  /**
+   * Tell the panel that a person just touched the page (TICKET-070).
+   *
+   * The agent's own clicks are `sendInputEvent` calls, and Chromium marks those
+   * `isTrusted === true` exactly like a real click — so `isTrusted` alone cannot
+   * separate the two. The panel therefore stamps `__dshAgentInputUntil` around
+   * every synthetic event it sends, and anything that arrives outside that
+   * window is the human.
+   *
+   * The report travels over `console.warn` with a fixed prefix: the panel
+   * already receives `console-message` from the guest, so this needs no new
+   * channel, no extra evaluate round trip, and it still works in a document the
+   * panel has not run any command in yet.
+   *
+   * Scroll and hover are deliberately not reported. They are how a person reads
+   * a page the agent is driving, and treating them as a takeover would hand the
+   * panel over the moment someone scrolled to see what happened.
+   */
+  var HUMAN_INPUT_EVENT = 'dsh-human-input'
+  /**
+   * Count the reports in one document, so a person who clicks ten times sends
+   * ten events but a page that synthesises clicks in a loop cannot flood the
+   * panel: the panel only cares about the first one anyway.
+   */
+  var humanInputCount = 0
+  var HUMAN_INPUT_LIMIT = 20
+
+  /** Is `pick` currently consuming clicks? Then the click is not a takeover. */
+  function picking() {
+    try {
+      var state = window.__dshPick
+      return state !== null && state !== undefined && state.cleaned !== true
+    } catch (error) {
+      return false
+    }
+  }
+
+  /** Is this event inside the window the panel opened for its own input? */
+  function agentInput() {
+    var until = Number(window.__dshAgentInputUntil)
+    return Number.isFinite(until) && Date.now() < until
+  }
+
+  /**
+   * Report one human input, at most `HUMAN_INPUT_LIMIT` times per document.
+   * @param {string} kind - `pointer` / `key` / `paste` / `drag`.
+   * @param {Event} event - the event that proved it.
+   */
+  function reportHumanInput(kind, event) {
+    if (humanInputCount >= HUMAN_INPUT_LIMIT) return
+    humanInputCount += 1
+    var detail = { kind: kind, count: humanInputCount }
+    try {
+      detail.target = String(event && event.target && event.target.tagName ? event.target.tagName : '').toLowerCase()
+    } catch (error) {
+      detail.target = ''
+    }
+    try {
+      window.__dshHumanInput = detail
+    } catch (error) {
+      // A frozen window still gets the console line below.
+    }
+    try {
+      console.warn(HUMAN_INPUT_EVENT + ' ' + JSON.stringify(detail))
+    } catch (error) {
+      // No console: nothing else to do, the panel will see the phase change.
+    }
+  }
+
+  /**
+   * One listener for every input that means "a person is driving now".
+   *
+   * `pointerdown` covers mouse and touch; `keydown` covers typing before any
+   * field has focus; `paste` and `dragstart` are the two ways to move content
+   * in without either. All four are capture-phase so a page handler that stops
+   * propagation cannot hide them.
+   * @param {string} type - the DOM event type.
+   * @param {string} kind - what to call it in the report.
+   */
+  function installHumanInput(type, kind) {
+    document.addEventListener(type, function (event) {
+      // The page's own synthetic events are not the human; a real click is.
+      if (event && event.isTrusted !== true) return
+      if (agentInput()) return
+      if (picking()) return
+      reportHumanInput(kind, event)
+    }, true)
+  }
+
   function install() {
     if (window.__dshGuardInstalled === true) return
     window.__dshGuardInstalled = true
@@ -404,6 +494,14 @@ function dshGuards(driver, options) {
       }, true)
     } catch (error) {
       // No capture phase: agent clicks still rewrite the target eagerly.
+    }
+    try {
+      installHumanInput('pointerdown', 'pointer')
+      installHumanInput('keydown', 'key')
+      installHumanInput('paste', 'paste')
+      installHumanInput('dragstart', 'drag')
+    } catch (error) {
+      // No document listeners: the panel's own take-over button still works.
     }
     installDialogs()
     installConsole()

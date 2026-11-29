@@ -1,0 +1,117 @@
+# TICKET-070 · 会话级「协作浏览 / 后台搜索」开关
+
+**状态**：✅ 已实现（单测 15 例全绿，真机验收见 §4.2）· 2026-11-29 · 能力扩展（会话状态 + 提示词 + 相位联动 + 客户端按钮）
+**依据**：[`docs/design/browser-trigger-rules.md`](../design/browser-trigger-rules.md) §1（两模式对照）、[`docs/decisions/012-browse-mode-switch.md`](../decisions/012-browse-mode-switch.md)（为什么不做成两个 preset）
+**来源**：用户 m00143（"两个模式"的想法）、m00201（先讨论"1 是否够、是否必须 3"）、m00323（"点一下开关 = 立刻开面板，本对话转入协作模式，再点一下回默认后台"；位置先放会话头部）、m00681（"更新完之后就当做 2.0.0 版本"）
+**前置**：[`docs/tickets/035-tool-routing-prompt.md`](035-tool-routing-prompt.md)（提示词段与 `/health` 诊断）、[`docs/tickets/069-browser-trigger-rules.md`](069-browser-trigger-rules.md)（后台规则段，本工单让它在协作模式下退场）、[`docs/decisions/002-human-input-during-agent.md`](../decisions/002-human-input-during-agent.md)（人一动手 agent 就让位）
+
+## 1. 缺口
+
+1.5.x 只有一种联网姿势：`web_fetch`/`web_search` 优先，浏览器是例外。但用户实际存在第二种工作形态——**盯着屏幕看 agent 干活**（找地图、比对页面、逐步确认）。两种形态需要的不是两套工具（20 个工具完全相同），而是**两段互斥的说明文字**加**不同的面板打扰程度**。
+
+今天的替代做法都不成立：
+
+- 想让 agent 多用面板，只能把 `activation` 改成 `always`——那是**每条命令**都 `openTabIn()` + `layout.openRightbar(true, false)`，五十步的任务就是五十次把侧栏抢到最前；
+- 想要"这个对话才这样"，只能改 profile 全局配置，而它影响所有会话；
+- 用户为此提过"做两个 agent preset"，但 preset 是"加载哪些插件"的清单，且 `AgentPresetRegistry.select()` 对已开始的会话直接抛 `agent-preset/locked`——它根本表达不了"对话中途翻开关"。
+
+## 2. 准入四问
+
+| 问题 | 回答 |
+|---|---|
+| 这是页内动作还是面板/宿主控制？ | 宿主侧三处：`plugin/bridge.js` 的会话级映射与 `/mode` 路由、`plugin/browse.js` 的段落与 `/browse` 命令、`plugin/client.js` 的头部按钮。页面脚本只多了一段"人碰了页面就说一声"的上报（`inject/guards.js`） |
+| 可逆吗？ | 完全可逆。开关只改三样东西（提示词段、`web_fetch` 拦截是否生效、面板打扰程度），不动工具表、不动相位机、不动审批策略；关掉即回到 1.5.x |
+| 失败能确定"没执行"吗？ | 能。开关本身不执行任何页内动作；`/mode` 与 `POST /mode` 都有 400 + 明确文案；`/browse` 拼错时返回 `unknown argument "..."` 且不翻开关（单测断言） |
+| 会不会抢人的控制权？ | 不会，而且反向更安全：协作模式把 `always` 降为 `once`（少抢焦点）；「人一碰就让位」只在人真的按下 pointerdown/keydown/paste/dragstart 时触发，滚动和悬停**不算** |
+
+## 3. 根因与修法
+
+### 3.1 会话级状态放哪（`plugin/bridge.js`）
+
+**放宿主，不放页面，也不放会话日志。** 理由与风险都在 `docs/decisions/012` §理由 2：`@deepseek-ai/dsh-session` 的 npm 全局副本导出表里没有 `appendPluginRecord`/`pluginRecordOf`，用它做持久化要赌"宿主加载的是哪一份副本"，而开关丢了的代价只是"再点一次"，不值得为此赌。
+
+- `#modes = new Map()`，值 `{ mode, since, source }`；缺省 `{ mode: 'route', since: 0, source: '' }`。
+- `modeOf(sessionId)` / `setMode(sessionId, mode, detail)`。**同值幂等**：`previous.mode === wanted && previous.since !== 0` 时直接返回旧值、不重置 `since`——否则用户连点两下按钮，面板上的"切换于 xx:xx"会一直往后跳。
+- `setMode` 结尾 `this.#wake()`：唤醒 `#park()` 里的长轮询。这是"agent 用 `/browse` 改了模式、按钮立刻亮"的唯一机制（按钮不主动轮询 `/mode`）。
+- 三条读路径都带上模式：`/health` 的 `states[]`、`/pending` 的 `states[]`、`/state`。**另加一条独立的 `modes`**（`/pending` 顶层），因为一个从未跑过命令的会话在 `#states` 里根本没有条目，光靠 `states` 点不亮按钮。
+- 新路由 `POST /mode` + `GET /mode?session=`，放在 `/state` 与 `/phase` 之间；`mode` 非法时 400 且文案 `mode must be one of route, watch`。
+
+### 3.2 两段互斥提示词（`plugin/browse.js`）
+
+- `BROWSE_SECTION = 'agent-browser-mode'`、`BROWSE_ORDER = 3049`（比 `ROUTING_ORDER` 3050 早一位）。
+- **互斥的实现方式**：`route` 模式下这段输出空串，而不是输出一段"请用 web_fetch"。后台规则已经由 TICKET-069 的 `agent-browser-trigger`（3051）承担，再加一段只会花 token 复述。
+- `text` 是 `(context) => string`，从 `context.agent.id` 取会话——`@deepseek-ai/dsh-system-prompt` 每次装配都会调它，所以同一个注册能服务所有会话。
+- publish 只在 `sessionId|mode|injected` 变化时触发（`/health` 的 `diagnostics.browse`），否则每步一条桥日志会把截图调试淹掉。
+
+### 3.3 `/browse` 命令
+
+- 走 `ctx.inject(['commands'], …)` 注册成**全局**命令：handler 拿到 `agent`，所以一次注册服务所有会话，写的模式按会话存。
+- 空参数 = 进入协作模式（照 `/plan` 的先例：裸命令就是动作，`off` 才是离开）；接受 `on/watch/browse` 与 `off/route/back/background`。
+- 命令结果不进入模型历史（宿主命令面渲染），所以翻开关**不花 token**。
+
+### 3.4 面板打扰程度（`plugin/tools.js` `createGate().send`）
+
+`stickyShow(activation, mode)`：`watch` 下把 `always` 降为 `once`（"已经在栏里就别动，没开才开一次"），其余档位原样。放在 `send` 而不是 `dispatch`，是因为 `send` 是**唯一**决定"这条命令能对布局做多大动作"的地方，而 `dispatch` 的三态语义要保持不变（仍按配置值工作）。
+
+### 3.5 人一碰就让位（`plugin/inject/guards.js`，`REV` 5 → 6）
+
+结构上做不到"锁住页面让人点不动"——Electron `<webview>` 没有输入禁用 API（`setIgnoreMouseEvents` 属于 `BrowserWindow`）。所以改成**人一动，agent 立刻让位**：
+
+- 捕获阶段监听 `pointerdown` / `keydown` / `paste` / `dragstart`；`scroll`/`hover` **刻意不监听**（人滚一屏看内容是阅读，不是接管）。
+- 三道豁免：`event.isTrusted !== true`（脚本合成的不算）、`agentInput()`（`window.__dshAgentInputUntil` 时间窗内是 agent 自己发的）、`picking()`（`browser_pick` 期间的首个 pointerdown 属于点选，见 `inject/pick.js` 的 `cleaned` 字段）。
+- 上报方式：`console.warn('dsh-human-input ' + JSON.stringify(detail))`。面板侧 `Guest.mount` 监听 `console-message` 解析前缀——这是页面把"人动手了"告诉宿主最省事的通道，不需要新协议、不需要 `CLIENT_REV` 之外的东西。
+- `client.js` 侧 `noteHumanInput`：同一手势 400ms 抑制窗（一次点击会连带 keyup/focus 等），已是 `taken_over`/`needs_human` 时直接返回，否则 `reportPhase(sessionId, 'taken_over', …)`。
+- 反方向本来就是对的：`bridge.#assert` 在 `taken_over` 下挡 `INPUT_TYPES` + `tabs switch/close` + `pick`，放行 `READ_TYPES`。
+
+### 3.6 会话头部按钮（`plugin/client.js`，`CLIENT_REV` 72 → 73）
+
+- 槽位 `conversation.session.header.actions`（`kind: 'list'`、`scope: 'session'`），注册 `id: '${ID}-mode'`、`order: 10`。
+- 状态来自 `modeOf(sessionId)`（本地 Map，由 `/pending` 的 `modes` 与 `POST /mode` 的回执更新），**不做乐观更新**：按钮亮不亮以宿主回执为准，与 `PlanChip` 读投影的做法一致。
+- 文案两态：`协作浏览` / `后台搜索`；点击 `reportMode(sessionId, watching ? 'route' : 'watch', 'header')`，切进 `watch` 时顺手 `openTabIn()`（用户的 m00323 原话："点一下开关 = 立刻开面板"）。
+- 槽位 summary 明写"overflow is clipped and faded before the utilities, so overlays must portal"——本按钮没有弹层，所以不涉及 portal；将来加菜单必须 `createPortal`。
+
+## 4. 证据
+
+### 4.1 单测（`plugin/test/browse-mode.test.mjs`，15 例）
+
+- 词汇表与默认值；命令别名与拼错（`unknown argument "wotch"`，且不翻开关）；
+- `stickyShow` 六种组合（`watch` 把 `always` 降 `once`、`manual` 仍是 `never`、`route` 原样）；
+- 两段互斥（`route` 输出空串）、段落名与 order（3049 < 3050）、按会话求值（同一注册对 s1 空、对 s2 有正文）、无 agent 的上下文不炸；
+- publish 只在变化时发生；
+- `/browse` 经 `inject(['commands'])` 注册、写同一张表、`Already in watch mode.`、无会话时报错；
+- 宿主映射跨会话独立 + 幂等（重复设置不重置 `since`）+ 非法值落回 `route`；
+- `POST/GET /mode` 的 400 与 200、`/pending` 的 `modes` 独立于 `states`（后者需要先报相位才有条目——单测里显式验证了这个区分）；
+- 后台规则在 `watch` 下退场（`createTriggerGuard` 放行）、`route` 下仍拒；
+- `createGate` 的 `request` 在 `watch` 下把 `show` 降为 `once`、`route` 下保持 `always`、没有 `modeOf` 的桥仍可工作；
+- 插件整体装配：三段提示词同时存在、`/browse` 经 inject 注册、**工具表不变**（开关不许改工具列表）。
+
+同时修正两处因本工单而失效的既有断言：`guards.test.mjs`（`rev: 5` → `6`，并断言四个新监听各一个）、`lifecycle.test.mjs`（原来断言"只 inject 一次 `webServer`"，现在还有 `commands`——改为按依赖查找而不是按位置/计数）。
+
+### 4.2 真机（待做）
+
+- 头部按钮点一下：侧栏立刻出现、状态点亮、`/health` 的 `states[].mode === 'watch'`；
+- 再点一下回 `route`：`/health` 与按钮同时变化；
+- `activation: always` + `watch`：跑一条多步任务，侧栏**只开一次**，不反复抢焦；
+- 人在面板里点一下页面：`phase` 变 `taken_over`，下一次 `browser_click` 拿到"用户已接管"；点「交还 Agent」后恢复正常；
+- `browser_pick` 点选**不**触发接管；页面里人滚动**不**触发接管。
+
+## 5. 不做
+
+- **不做两个 preset**：理由见 `docs/decisions/012`（中途不可换 + 工具集相同 + 每次切换作废 KV 前缀）；
+- **不做"锁住输入"**：`<webview>` 无此能力，只能做"让位"；
+- **不做会话级 sticky 持久化**：`dsh-session` 的 plugin record 通道未验证（见 §3.1），丢了就再点一次；
+- **不做 agent 举手请求交还**：用户 m00286 已定"先按粘着 + 面板排队提示做"。
+
+## 6. 验收清单
+
+- [x] `plugin/bridge.js` 有 `#modes` / `modeOf` / `setMode` 与 `/mode` 两条路由
+- [x] `/pending` 的 `modes` 独立于 `states`，从未跑过命令的会话也能点亮按钮
+- [x] `plugin/browse.js` 的段落 `agent-browser-mode`（order 3049）在 `route` 下输出空串
+- [x] `/browse` 命令经 `ctx.inject(['commands'])` 注册，拼错不翻开关
+- [x] `stickyShow` 在 `watch` 下把 `always` 降为 `once`
+- [x] `inject/guards.js` `REV = 6`，四类输入 + 三道豁免 + `console.warn` 上报
+- [x] `client.js` `CLIENT_REV = 73`，头部按钮 + `console-message` → `taken_over`
+- [x] `plugin/test/browse-mode.test.mjs` 15 例全绿；全量 **548 / 548**
+- [x] `node tools/check-docs.mjs` 七项全绿（打包清单 9 inject + 18 宿主模块）
+- [ ] 真机五项（§4.2）
+- [ ] 两份 README 的开关说明与 `docs/README.md` 计数

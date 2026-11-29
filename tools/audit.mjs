@@ -12,7 +12,7 @@
  *   D. 文档索引：docs/ 下每个 .md 都在 docs/README.md 里出现（decisions/README.md 自身除外）
  *   E. 相对链接：仓库 README 与 docs/**.md 里指向仓库内文件的链接都存在
  *   F. 数量：工单/案例/决策/research/spec/test 文件数与文档里的数字、全量单测例数一致
- *   G. 门禁：node tools/check-docs.mjs 通过；node --test plugin/test/*.test.mjs 全绿且例数 = 521
+ *   G. 门禁：node tools/check-docs.mjs 通过；node --test plugin/test/*.test.mjs 全绿且例数与根 README badge 一致
  *   H. 卫生：dist/package.json 无 BOM、工作树无意外未跟踪文件、dist 只保留受控的历史 tgz
  *
  * 退出码：0 = 全部通过；1 = 有失败项（脚本本身不修改任何文件）。
@@ -86,7 +86,17 @@ const installTarget = rootReadme.match(/dsh-plugin-agent-browser-(\d+\.\d+\.\d+)
 if (installTarget && installTarget[1] === version) ok(`根 README 安装示例：${installTarget[1]}`)
 else fail(`根 README 安装示例：${installTarget ? installTarget[1] : '未找到'}（期望 ${version}）`)
 
-const releaseNotes = read('docs/release/release-notes-1.5.md')
+// 取版本号最大的 release-notes-*.md：升大版本时不必再改这一行
+const releaseNotesFile = fs
+  .readdirSync(path.join(ROOT, 'docs/release'))
+  .filter((name) => /^release-notes-\d+\.\d+\.md$/.test(name))
+  .sort((a, b) => {
+    const pa = a.match(/release-notes-(\d+)\.(\d+)\.md/)
+    const pb = b.match(/release-notes-(\d+)\.(\d+)\.md/)
+    return Number(pa[1]) - Number(pb[1]) || Number(pa[2]) - Number(pb[2])
+  })
+  .pop()
+const releaseNotes = read(`docs/release/${releaseNotesFile}`)
 const releaseVersion = releaseNotes.match(/@ \*\*(\d+\.\d+\.\d+)\*\*/)
 if (releaseVersion && releaseVersion[1] === version) ok(`release notes 最新版本：${releaseVersion[1]}`)
 else fail(`release notes 最新版本：${releaseVersion ? releaseVersion[1] : '未找到'}（期望 ${version}）`)
@@ -220,7 +230,8 @@ expect('案例数', String(caseCount).padStart(3, '0'), caseRef ? caseRef[1] : '
 const decisionsIndexCount = read('docs/decisions/README.md').match(/\|\s*\[(\d{3})-/g)?.length ?? 0
 expect('决策索引数', String(decisionsIndexCount), String(countFiles('docs/decisions') - 1))
 const testFiles = fs.readdirSync(path.join(ROOT, 'plugin/test')).filter((name) => name.endsWith('.test.mjs')).length
-const reportTestFiles = read('docs/release/1.5-final-report.md').match(/test (\d+) 个文件/)
+// 测试文件数从最新 release notes 的「单测文件」行读；1.5-final-report 是历史结项记录，不随新版本改动
+const reportTestFiles = releaseNotes.match(/单测文件\s*\|\s*(\d+)/)
 expect('test 文件数', String(testFiles), reportTestFiles ? reportTestFiles[1] : '未找到')
 
 /* ---------------- G. 门禁 ---------------- */

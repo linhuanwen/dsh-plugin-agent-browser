@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 72
+    const CLIENT_REV = 73
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -76,6 +76,24 @@ window.__ModuleLoader__.load({
      * working panel into "the panel is not on screen".
      */
     const MOUNT_GRACE_MS = 5000
+    /**
+     * Console prefix the page uses to report a human input (TICKET-070).
+     *
+     * `console.warn` rather than a bridge call: the guest's console is already
+     * forwarded to the panel as `console-message`, and a page that just loaded
+     * has no channel of its own yet. The prefix is what tells a real report
+     * apart from the page's own logging.
+     */
+    const HUMAN_INPUT_PREFIX = 'dsh-human-input '
+    /**
+     * How long one human input suppresses the next report from the same guest.
+     *
+     * A drag is a stream of pointer events and typing is one key at a time; the
+     * host only needs to hear the first. Sized to sit between "same gesture" and
+     * "two deliberate clicks", since any report after a takeover is dropped
+     * anyway — this is about not posting forty pointless requests per second.
+     */
+    const HUMAN_INPUT_BURST_MS = 400
 
     const log = (message) => { console.log(`[agent-browser] ${message}`) }
 
@@ -349,6 +367,19 @@ window.__ModuleLoader__.load({
           setPhaseLocal(sessionId, String(state_.phase ?? 'idle'), since, String(state_.reason ?? ''))
         }
       }
+      // TICKET-070: modes travel separately from phases, because a conversation
+      // can be switched before any command ever runs. Same rule as the phase:
+      // the host wins unless the panel itself reported something newer.
+      const modes_ = data.modes
+      if (modes_ !== null && typeof modes_ === 'object') {
+        for (const [sessionId, entry] of Object.entries(modes_)) {
+          if (entry === null || typeof entry !== 'object') continue
+          const since = Number(entry.since ?? 0)
+          const local = modes.get(sessionId)
+          if (local !== undefined && local.since > since) continue
+          setModeLocal(sessionId, String(entry.mode ?? 'route'), since, String(entry.source ?? ''))
+        }
+      }
       return { sessions: data.sessions ?? {}, approvals: data.approvals ?? [] }
     }
 
@@ -520,6 +551,61 @@ window.__ModuleLoader__.load({
      * @type {Map<string, { phase: string, since: number, reason: string, signals: string[] }>}
      */
     const phases = new Map()
+
+    /**
+     * The conversation's browse mode, as last heard from the host (TICKET-070).
+     *
+     * `route` means the agent works in the background and reaches for the panel
+     * only when it has to; `watch` means this conversation is a collaboration
+     * and the panel is the place where the work happens. The host owns it —
+     * the panel and `/browse` only ever report a flip — so the header button,
+     * the paragraph the model reads and the visibility policy cannot disagree.
+     * @type {Map<string, { mode: string, since: number, source: string }>}
+     */
+    const modes = new Map()
+
+    /** Mode of one session, defaulting to the background mode. */
+    function modeOf(sessionId) {
+      return modes.get(sessionId) ?? { mode: 'route', since: 0, source: '' }
+    }
+
+    /** Record a mode for one session and repaint. */
+    function setModeLocal(sessionId, mode, since, source = '') {
+      const next = mode === 'watch' ? 'watch' : 'route'
+      const previous = modes.get(sessionId)
+      if (previous !== undefined && previous.mode === next && previous.since === since) return
+      modes.set(sessionId, { mode: next, since, source })
+      report('mode local', { session: short(sessionId), mode: next, source })
+      for (const notify of subscribers) notify()
+    }
+
+    /**
+     * Ask the host to flip one session's mode, and mirror the answer locally.
+     *
+     * The host is the authority, so this waits for its reply: reporting a flip
+     * that the host refused would leave the button and the paragraph telling
+     * the user two different stories.
+     * @param {string} sessionId - whose mode to change.
+     * @param {'route'|'watch'} mode - the mode to set.
+     * @param {string} [source] - `panel` / `command`, for the host's log.
+     * @returns {Promise<'route'|'watch'>} the mode the host settled on.
+     */
+    async function reportMode(sessionId, mode, source = 'panel') {
+      const since = Date.now()
+      try {
+        const data = await callHost('/mode', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ session: sessionId, mode, since, source }),
+        })
+        const settled = data?.mode?.mode === 'watch' ? 'watch' : 'route'
+        setModeLocal(sessionId, settled, Number(data?.mode?.since ?? since), String(data?.mode?.source ?? source))
+        return settled
+      } catch (error) {
+        report('mode failed', { mode, error: String(error?.message ?? error) })
+        return modeOf(sessionId).mode === 'watch' ? 'watch' : 'route'
+      }
+    }
 
     /**
      * Live guests per session, so a phase change can reach the page-side guard.
@@ -1273,6 +1359,14 @@ window.__ModuleLoader__.load({
         /** Title as last reported by the guest events; `getTitle()` is unreliable. */
         this.lastTitle = ''
         /**
+         * When this guest last reported a human input (TICKET-070).
+         *
+         * Per guest, not per session: two tabs are two pages a person can touch
+         * independently, and a burst in one must not swallow the first click in
+         * the other.
+         */
+        this.lastHumanInputAt = 0
+        /**
          * Whether this guest is the tab on screen (set by `TabStore`).
          *
          * Only the visible tab may write the shared panel note/address state or
@@ -1631,6 +1725,15 @@ window.__ModuleLoader__.load({
         element.addEventListener('did-navigate-in-page', (event) => { this.remember(event.url); this.reportPageNow(); this.applyDriver(); void this.injectGuards(); this.syncHistory(); this.noteTitle(this.title()); if (!this.detached && this.active()) setState({ url: this.url() }) })
         element.addEventListener('page-title-updated', (event) => { if (typeof event?.title === 'string' && event.title !== '') this.noteTitle(event.title) })
         element.addEventListener('crashed', () => { setState({ note: 'The page crashed' }) })
+        // TICKET-070: the page tells us when a person touched it. `guards.js`
+        // reports over `console.warn` because that is the one channel that
+        // already exists in every document — no extra evaluate, no new bridge
+        // route, and it works before the panel has run a command in this page.
+        element.addEventListener('console-message', (event, level, message) => {
+          const text = typeof event?.message === 'string' ? event.message : (typeof message === 'string' ? message : '')
+          if (text.startsWith(HUMAN_INPUT_PREFIX) === false) return
+          this.noteHumanInput(text.slice(HUMAN_INPUT_PREFIX.length))
+        })
 
         await once(element, 'dom-ready', 20_000)
         report('guest dom-ready', { url: this.url() })
@@ -1971,6 +2074,44 @@ window.__ModuleLoader__.load({
         if (typeof this.onTitle === 'function') this.onTitle(title)
       }
 
+      /**
+       * A person just touched this page: give them the wheel (TICKET-070).
+       *
+       * The rule is "the human wins the moment they act", not "the human may act
+       * only after pressing a button". Nobody presses `我来接管` before trying to
+       * scroll a list themselves; they just click, and the click silently fights
+       * the agent's next command. So the first real input is itself the
+       * takeover — and the agent finds out through the phase gate it already
+       * respects, instead of discovering it when a click lands on the wrong row.
+       *
+       * Only the *first* touch of a burst is reported: a drag is dozens of
+       * pointer events and a burst of typing is one per key, and each of them
+       * would otherwise be another POST plus another repaint.
+       * @param {string} detail - the page's JSON report (kind, count, target).
+       */
+      noteHumanInput(detail) {
+        let report_ = null
+        try {
+          report_ = JSON.parse(detail)
+        } catch {
+          report_ = null
+        }
+        const kind = typeof report_?.kind === 'string' ? report_.kind : 'pointer'
+        const now = Date.now()
+        if (now - this.lastHumanInputAt < HUMAN_INPUT_BURST_MS) return
+        this.lastHumanInputAt = now
+        const control = phases.get(this.sessionId)
+        // Already the human's turn: nothing to take. Staying quiet also keeps a
+        // long browsing session from posting a takeover on every click.
+        if (control !== undefined && (control.phase === 'taken_over' || control.phase === 'needs_human')) return
+        report('human input', { session: short(this.sessionId), kind, target: String(report_?.target ?? '') })
+        setState({ note: '你在操作这个页面，Agent 已停手' })
+        void reportPhase(this.sessionId, 'taken_over', {
+          reason: `user touched the page (${kind})`,
+          since: now,
+        })
+      }
+
       /** Run source inside the guest and return what it produced, JSON-decoded. */
       async evaluate(source) {
         const element = this.element
@@ -2251,6 +2392,28 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /**
+       * Tell the page that the next input event is ours (TICKET-070).
+       *
+       * `sendInputEvent` produces `isTrusted === true` events, indistinguishable
+       * from a real click, so `guards.js` needs a marker to tell them apart. The
+       * window is deliberately short: a human click that lands while the agent is
+       * working is exactly the takeover we want to notice, so the stamp must not
+       * cover more than the event it was made for.
+       *
+       * Failures are swallowed: a page that refuses `executeJavaScript` simply
+       * keeps the old guard behaviour instead of failing the command.
+       * @param {number} [ms] - how long the window lasts.
+       */
+      async stampAgentInput(ms = 300) {
+        try {
+          await this.evaluate(`window.__dshAgentInputUntil = Date.now() + ${Math.max(50, Math.round(ms))}`)
+        } catch {
+          // No marker: guards fall back to treating everything as human, which
+          // only matters in a page whose guard was injected in the first place.
+        }
+      }
+
       /** Send one left-button click at a viewport coordinate. */
       async clickAt(x, y) {
         const element = this.element
@@ -2260,6 +2423,9 @@ window.__ModuleLoader__.load({
         const focused = Date.now()
         const scale = this.dipScale()
         const base = { x: Math.round(x * scale), y: Math.round(y * scale) }
+        // Stamped right before the press, not before the move: the move is ours
+        // too, but a long hover wait must not leave the window open.
+        await this.stampAgentInput(300)
         element.sendInputEvent({ type: 'mouseDown', ...base, button: 'left', clickCount: 1 })
         element.sendInputEvent({ type: 'mouseUp', ...base, button: 'left', clickCount: 1 })
         report('click timing', { focus: focused - started, events: Date.now() - focused })
@@ -2381,6 +2547,8 @@ window.__ModuleLoader__.load({
         }
         const base = { keyCode: chord.keyCode, modifiers: chord.modifiers }
         const wantsChar = chord.keyCode.length === 1 || chord.keyCode === 'Enter' || chord.keyCode === 'Space'
+        // TICKET-070: same marker as `clickAt` — a key press is trusted input too.
+        await this.stampAgentInput(300)
         element.sendInputEvent({ type: 'keyDown', ...base })
         if (wantsChar) element.sendInputEvent({ type: 'char', ...base })
         element.sendInputEvent({ type: 'keyUp', ...base })
@@ -4080,6 +4248,12 @@ window.__ModuleLoader__.load({
       approvalAllow: { height: 28, padding: '0 10px', fontSize: 12, borderRadius: 6, border: '1px solid #12b76a', background: '#ecfdf3', color: '#027a48', cursor: 'pointer', whiteSpace: 'nowrap' },
       approvalSite: { height: 28, padding: '0 10px', fontSize: 12, borderRadius: 6, border: '1px solid #d0d5dd', background: '#fff', color: '#344054', cursor: 'pointer', whiteSpace: 'nowrap' },
       approvalDeny: { height: 28, padding: '0 10px', fontSize: 12, borderRadius: 6, border: '1px solid #fda29b', background: '#fff', color: '#b42318', cursor: 'pointer', whiteSpace: 'nowrap' },
+      // The conversation-level browse switch (TICKET-070): a pill, not a button,
+      // because it reports a state rather than offering an action.
+      modeWrap: { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 },
+      modeOff: { height: 24, padding: '0 10px', fontSize: 11, lineHeight: '22px', borderRadius: 999, border: '1px solid #d0d5dd', background: '#fff', color: '#475467', cursor: 'pointer', whiteSpace: 'nowrap' },
+      modeOn: { height: 24, padding: '0 10px', fontSize: 11, lineHeight: '22px', borderRadius: 999, border: '1px solid #84adff', background: '#eff4ff', color: '#175cd3', cursor: 'pointer', whiteSpace: 'nowrap' },
+      modeNote: { fontSize: 11, color: '#b42318', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 220 },
     }
 
     // ------------------------------------------------------------- tool views
@@ -4555,6 +4729,55 @@ window.__ModuleLoader__.load({
         error === '' ? null : h('div', { style: SET_S.error }, error))
     }
 
+    // ------------------------------------------------------- header mode button
+    /**
+     * The one-click switch between background and collaboration (TICKET-070).
+     *
+     * Lives next to the conversation title because that is where "what is this
+     * conversation doing" belongs: a person should be able to see the answer
+     * without opening the panel, and change it without typing a command. The
+     * button is a *mirror*, never an authority — it reads the mode the host
+     * holds and posts a flip, so after a reload it shows the truth again instead
+     * of remembering a click.
+     *
+     * Watch mode also opens the panel, because a collaboration nobody can see is
+     * just background mode with extra steps. Route mode leaves the panel alone:
+     * closing it is the user's call, and the next `browser_*` command under
+     * `activation: always` will bring it back.
+     */
+    function BrowseModeButton(props) {
+      const sessionId = props?.sessionId
+      usePanelState()
+      const [busy, setBusy] = React.useState(false)
+      const [note, setNote] = React.useState('')
+      if (typeof sessionId !== 'string' || sessionId === '') return null
+      const current = modeOf(sessionId).mode
+      const watching = current === 'watch'
+      const flip = () => {
+        if (busy) return
+        setBusy(true)
+        setNote('')
+        const wanted = watching ? 'route' : 'watch'
+        void reportMode(sessionId, wanted, 'header')
+          .then((settled) => {
+            if (settled === 'watch' && typeof props?.openPanel === 'function') props.openPanel()
+          })
+          .catch((error) => { setNote(String(error?.message ?? error)) })
+          .finally(() => { setBusy(false) })
+      }
+      return h('div', { style: S.modeWrap },
+        h('button', {
+          type: 'button',
+          style: watching ? S.modeOn : S.modeOff,
+          disabled: busy,
+          title: watching
+            ? '本对话：协作浏览（Agent 会用右侧浏览器，你能随时接管）。点一下回到后台搜索。'
+            : '本对话：后台搜索（优先 web_fetch / web_search，只在必须时才开浏览器）。点一下切到协作浏览。',
+          onClick: flip,
+        }, watching ? '协作浏览' : '后台搜索'),
+        note === '' ? null : h('span', { style: S.modeNote }, note))
+    }
+
     // ---------------------------------------------------------------- plugin
     /** Services this half needs; all are DSH client services. */
     const inject = ['slots', 'sidebarRight', 'sidebarRightTabs', 'layout']
@@ -4592,6 +4815,18 @@ window.__ModuleLoader__.load({
       }
 
       ctx.effect(() => startPolling(ctx), 'agent-browser.poll')
+
+      // The conversation-level switch (TICKET-070). `openPanel` is passed in
+      // rather than captured inside the component so the slot stays a pure
+      // function of props and the effect that owns the sidebar can change.
+      ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+        name: 'conversation.session.header.actions',
+        id: `${ID}-mode`,
+        order: 10,
+      }, (props) => h(BrowseModeButton, {
+        ...props,
+        openPanel: () => { openTabIn(ctx, props?.sessionId) },
+      }))), 'agent-browser.modebutton')
 
       // Settings page (TICKET-036). Every plugin with a page in the shell's
       // Settings panel registers one of these; without it the plugin has no
