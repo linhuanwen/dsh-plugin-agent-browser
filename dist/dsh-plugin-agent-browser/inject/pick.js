@@ -148,7 +148,8 @@ function dshPick(input) {
   }
 
   /** Short CSS path to an element, or '' when no verified path exists. */
-  function cssPathOf(element) {
+  function cssPathOf(element, scopeDoc) {
+    var scope = scopeDoc === null || scopeDoc === undefined ? doc : scopeDoc
     var parts = []
     var node = element
     var depth = 0
@@ -170,7 +171,7 @@ function dshPick(input) {
         var path = anchor + (parts.length === 0 ? '' : ' > ' + parts.join(' > '))
         var hit = null
         try {
-          hit = doc.querySelector(path)
+          hit = scope.querySelector(path)
         } catch (error) {
           hit = null
         }
@@ -191,16 +192,70 @@ function dshPick(input) {
     if (joined === '') return ''
     if (joined.length > 120) return ''
     try {
-      return doc.querySelector(joined) === element ? joined : ''
+      return scope.querySelector(joined) === element ? joined : ''
     } catch (error) {
       return ''
     }
   }
 
-  /** The loc format every other tool accepts: css:<path>. */
-  function pickLoc(element) {
-    var path = cssPathOf(element)
-    return path === '' ? '' : 'css:' + path
+  /** The loc format every other tool accepts: css:<path>, `f1:css:<path>` in a frame. */
+  function pickLoc(element, scopeDoc, prefix) {
+    var path = cssPathOf(element, scopeDoc)
+    if (path === '') return ''
+    return (prefix === undefined || prefix === '' ? '' : prefix + ':') + 'css:' + path
+  }
+
+  /**
+   * Same-origin frames with the prefix the snapshot gives them and their window.
+   *
+   * A pick only sees events inside a frame when this script listens on that
+   * frame's own window; the top window never receives them. Cross-origin frames
+   * are skipped: their documents cannot be read from here at all.
+   */
+  function frameScopes() {
+    var nodes = []
+    try {
+      nodes = Array.prototype.slice.call(doc.querySelectorAll('iframe, frame'))
+    } catch (error) {
+      nodes = []
+    }
+    var out = []
+    for (var i = 0; i < nodes.length; i += 1) {
+      var host = nodes[i]
+      var inner = null
+      try {
+        inner = host.contentDocument || null
+      } catch (error) {
+        inner = null
+      }
+      if (inner === null || inner === undefined) continue
+      var marked = ''
+      try {
+        marked = String(host.getAttribute('data-dsh-frame') || '')
+      } catch (error) {
+        marked = ''
+      }
+      if (marked === '') marked = String(i + 1)
+      var frameWin = null
+      try {
+        frameWin = inner.defaultView || null
+      } catch (error) {
+        frameWin = null
+      }
+      out.push({ prefix: 'f' + marked, host: host, doc: inner, win: frameWin })
+    }
+    return out
+  }
+
+  /** Where a frame's own viewport starts in the top-level viewport. */
+  function scopeOffset(scope) {
+    if (scope === null || scope === undefined) return { x: 0, y: 0 }
+    try {
+      var rect = scope.host.getBoundingClientRect()
+      return { x: Number(rect.left) || 0, y: Number(rect.top) || 0 }
+    } catch (error) {
+      return { x: 0, y: 0 }
+    }
   }
 
   function rectOf(element) {
@@ -237,20 +292,26 @@ function dshPick(input) {
    */
   function swallowNextClick(state) {
     var released = false
+    var targets = [win]
+    var scopes = state.scopes || []
+    for (var s = 0; s < scopes.length; s += 1) {
+      if (scopes[s].win !== null && scopes[s].win !== undefined) targets.push(scopes[s].win)
+    }
+    function detach(type, handler) {
+      for (var t = 0; t < targets.length; t += 1) {
+        try {
+          targets[t].removeEventListener(type, handler, true)
+        } catch (error) {
+          // Best effort.
+        }
+      }
+    }
     function release() {
       if (released) return
       released = true
-      try {
-        win.removeEventListener('click', onClick, true)
-      } catch (error) {
-        // Best effort.
-      }
-      try {
-        win.removeEventListener('pointerup', onUp, true)
-        win.removeEventListener('mouseup', onUp, true)
-      } catch (error) {
-        // Best effort.
-      }
+      detach('click', onClick)
+      detach('pointerup', onUp)
+      detach('mouseup', onUp)
       state.releaseSwallow = null
     }
     function onClick(event) {
@@ -268,12 +329,14 @@ function dshPick(input) {
       setTimeout(release, 0)
     }
     state.releaseSwallow = release
-    try {
-      win.addEventListener('click', onClick, true)
-      win.addEventListener('pointerup', onUp, true)
-      win.addEventListener('mouseup', onUp, true)
-    } catch (error) {
-      // A frozen window cannot swallow the click; the pick itself still works.
+    for (var target = 0; target < targets.length; target += 1) {
+      try {
+        targets[target].addEventListener('click', onClick, true)
+        targets[target].addEventListener('pointerup', onUp, true)
+        targets[target].addEventListener('mouseup', onUp, true)
+      } catch (error) {
+        // A frozen window cannot swallow the click; the pick itself still works.
+      }
     }
   }
 
@@ -440,7 +503,13 @@ function dshPick(input) {
       previousUserSelect: '',
       mode: mode,
       limit: limit,
+      scopes: [],
       startedAt: Date.now(),
+    }
+    try {
+      state.scopes = mode === 'box' ? [] : frameScopes()
+    } catch (error) {
+      state.scopes = []
     }
     win.__dshPick = state
     var overlay = null
@@ -473,21 +542,69 @@ function dshPick(input) {
         // Styles are best effort.
       }
       installBoxListeners(state)
+      // Box mode draws in top-level coordinates, so a drag that starts over an
+      // iframe is not collected here; still swallow the press so the page inside
+      // the frame never sees a click the person meant for the picker.
+      var boxScopes = frameScopes()
+      for (var bs = 0; bs < boxScopes.length; bs += 1) {
+        var boxTarget = boxScopes[bs].win
+        if (boxTarget === null || boxTarget === undefined) continue
+        listen(state, boxTarget, 'pointerdown', function (event) {
+          if (event && typeof event.preventDefault === 'function') event.preventDefault()
+          if (event && typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+        })
+        listen(state, boxTarget, 'click', function (event) {
+          if (event && typeof event.preventDefault === 'function') event.preventDefault()
+          if (event && typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+        })
+      }
       return { ok: true, installed: true, mode: 'box', limit: limit }
     }
 
-    listen(state, win, 'pointermove', function (event) {
-      var x = Math.round(Number(event && event.clientX) || 0)
-      var y = Math.round(Number(event && event.clientY) || 0)
-      state.hover = { x: x, y: y }
+    var scopes = state.scopes || []
+    /** Viewport rect for an element, translated when it lives inside a frame. */
+    function viewRectOf(element, scope) {
+      var rect = rectOf(element)
+      var off = scopeOffset(scope)
+      return {
+        x: Math.round(rect.x + off.x),
+        y: Math.round(rect.y + off.y),
+        width: rect.width,
+        height: rect.height,
+      }
+    }
+    /** The structured answer for a picked element, frame included. */
+    function answerFor(element, scope, clientX, clientY) {
+      var scopeDoc = scope === null ? doc : scope.doc
+      var prefix = scope === null ? '' : scope.prefix
+      var off = scopeOffset(scope)
+      var picked = {
+        loc: pickLoc(element, scopeDoc, prefix),
+        info: describe(element),
+        rect: viewRectOf(element, scope),
+        point: {
+          x: Math.round((Number(clientX) || 0) + off.x),
+          y: Math.round((Number(clientY) || 0) + off.y),
+        },
+        url: url(),
+      }
+      if (prefix !== '') picked.frame = prefix
+      return picked
+    }
+    function onMove(event, scope) {
+      var scopeDoc = scope === null ? doc : scope.doc
+      var localX = Math.round(Number(event && event.clientX) || 0)
+      var localY = Math.round(Number(event && event.clientY) || 0)
+      var off = scopeOffset(scope)
+      state.hover = { x: localX + off.x, y: localY + off.y }
       var element = null
       try {
-        element = doc.elementFromPoint(x, y)
+        element = scopeDoc.elementFromPoint(localX, localY)
       } catch (error) {
         element = null
       }
       if (overlay !== null && element !== null && rendered(element)) {
-        var rect = rectOf(element)
+        var rect = viewRectOf(element, scope)
         overlay.style.left = rect.x + 'px'
         overlay.style.top = rect.y + 'px'
         overlay.style.width = rect.width + 'px'
@@ -496,44 +613,44 @@ function dshPick(input) {
       } else if (overlay !== null) {
         overlay.style.display = 'none'
       }
-    })
-    listen(state, win, 'pointerdown', function (event) {
+    }
+    function swallowEvent(event) {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault()
+      if (event && typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+    }
+    function onDown(event, scope) {
       if (event && typeof event.button === 'number' && event.button !== 0) return
-      if (event && typeof event.preventDefault === 'function') event.preventDefault()
-      if (event && typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+      swallowEvent(event)
+      var scopeDoc = scope === null ? doc : scope.doc
       var element = event && event.target ? event.target : null
-      if (element === null || element === doc) return
-      finish(state, {
-        loc: pickLoc(element),
-        info: describe(element),
-        rect: rectOf(element),
-        point: { x: Math.round(Number(event.clientX) || 0), y: Math.round(Number(event.clientY) || 0) },
-        url: url(),
-      }, true)
-    })
-    // Some pages synthesize clicks without a pointerdown (assistive tech, old
-    // mouse handlers); catch those too, once, before they reach the page.
-    listen(state, win, 'click', function (event) {
+      if (element === null || element === scopeDoc) return
+      finish(state, answerFor(element, scope, event.clientX, event.clientY), true)
+    }
+    function onClick(event, scope) {
       if (state.picked !== null || state.cleaned === true) return
-      if (event && typeof event.preventDefault === 'function') event.preventDefault()
-      if (event && typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+      swallowEvent(event)
+      var scopeDoc = scope === null ? doc : scope.doc
       var element = event && event.target ? event.target : null
-      if (element === null || element === doc) return
-      finish(state, {
-        loc: pickLoc(element),
-        info: describe(element),
-        rect: rectOf(element),
-        point: { x: Math.round(Number(event.clientX) || 0), y: Math.round(Number(event.clientY) || 0) },
-        url: url(),
-      })
-    })
-    listen(state, win, 'keydown', function (event) {
+      if (element === null || element === scopeDoc) return
+      finish(state, answerFor(element, scope, event.clientX, event.clientY))
+    }
+    function onKey(event) {
       if (event && (event.key === 'Escape' || event.key === 'Esc')) {
         state.cancelled = true
         cleanup(state)
       }
-    })
-    return { ok: true, installed: true, mode: 'element' }
+    }
+    function attach(scope) {
+      var target = scope === null ? win : scope.win
+      if (target === null || target === undefined) return
+      listen(state, target, 'pointermove', function (event) { onMove(event, scope) })
+      listen(state, target, 'pointerdown', function (event) { onDown(event, scope) })
+      listen(state, target, 'click', function (event) { onClick(event, scope) })
+      listen(state, target, 'keydown', onKey)
+    }
+    attach(null)
+    for (var frameIndex = 0; frameIndex < scopes.length; frameIndex += 1) attach(scopes[frameIndex])
+    return { ok: true, installed: true, mode: 'element', frames: scopes.length }
   }
 
   function poll() {

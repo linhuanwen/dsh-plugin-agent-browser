@@ -303,11 +303,12 @@ function dshSnapshot(options) {
     }
   }
 
-  function walk(start, startDepth, startPrefix, doc) {
-    var stack = [{ node: start, depth: startDepth, prefix: startPrefix, named: false, muted: false }]
+  function walk(start, startDepth, startPrefix, startDoc) {
+    var stack = [{ node: start, depth: startDepth, prefix: startPrefix, named: false, muted: false, doc: startDoc }]
     while (stack.length > 0) {
       var frame = stack.pop()
       var node = frame.node
+      var doc = frame.doc || startDoc
       visited += 1
 
       if (node.nodeType === 3) {
@@ -334,6 +335,16 @@ function dshSnapshot(options) {
         if (inner && inner.documentElement) {
           frameIndex += 1
           inner.documentElement.setAttribute('data-dsh-gen', String(gen))
+          // Refs from the previous snapshot are renumbered every time; clear the
+          // ones inside this frame too, or a stale `data-dsh-ref` could answer a
+          // lookup after the page changed.
+          try {
+            var oldRefs = inner.querySelectorAll('[data-dsh-ref]')
+            for (var r = 0; r < oldRefs.length; r++) oldRefs[r].removeAttribute('data-dsh-ref')
+          } catch (error) {
+            // A frame that refuses the query keeps its old refs; the next
+            // snapshot overwrites them anyway.
+          }
           // The prefix is also the handle the action tools use to re-enter this
           // frame: `f1e2` means ref `e2` inside `[data-dsh-frame="1"]`.
           node.setAttribute('data-dsh-frame', String(frameIndex))
@@ -344,6 +355,7 @@ function dshSnapshot(options) {
             prefix: 'f' + frameIndex,
             named: false,
             muted: false,
+            doc: inner,
           })
         } else {
           push(indent(frame.depth) + '- iframe ' + quote(src) + ' [cross-origin: use coordinates]')
@@ -400,7 +412,7 @@ function dshSnapshot(options) {
       var childMuted = look === 'deeper'
       var kids = node.childNodes
       for (var i = kids.length - 1; i >= 0; i--) {
-        stack.push({ node: kids[i], depth: childDepth, prefix: frame.prefix, named: childNamed, muted: childMuted })
+        stack.push({ node: kids[i], depth: childDepth, prefix: frame.prefix, named: childNamed, muted: childMuted, doc: doc })
       }
     }
   }

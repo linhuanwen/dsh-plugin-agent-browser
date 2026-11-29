@@ -309,7 +309,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 - 一个 profile 只能启用一个浏览器后端：两套插件都注册 `browser_*` 工具，宿主会拒绝第二次注册。启用前先用 `plugin_manager list_bundles` 停掉另一个。
 - 面板视口就是侧栏宽度，可能很窄；坐标点击前建议先滚到目标附近。
-- 跨域 iframe 只能给占位，里面的元素必须用坐标点。
+- 同源 iframe 已直连（1.5.32）：快照里帧内元素带 `f1e2` ref **和** `f1:css:…` loc，`browser_click`/`browser_read`/`browser_wait`/`browser_pick` 都能进帧（整页正文用 `[iframe f1 "…"]` 分节，表格标 `(in iframe f1)`）。
+- 跨域 iframe 只能给占位（`[cross-origin: use coordinates]`），里面的元素必须用坐标点；要读跨域帧内部需要宿主 `webContents.mainFrame.frames` 探针（见 `docs/research/2026-11-29-iframe-direct-probe.md`）。
 - DSH 窗口在后台（或最小化）时，Chromium 不绘制也不接收合成输入：这时点击会"没反应"、截图会超时。把窗口切到前台即可。
 - 密码框内容永不进入对话；本地服务只监听 `127.0.0.1`，只读，仅当前工作区，且需要每进程令牌。
 - 相位（接管/验证）存在内存里，重装插件或重启 DSH 后回到空闲。

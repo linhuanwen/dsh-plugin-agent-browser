@@ -52,30 +52,84 @@ function dshWait(input) {
     return { matched: false, found: false, visible: false, gone: gone, selector: selector, text: text, invalid: true }
   }
 
+  /**
+   * The top document plus every same-origin frame, tagged with its `fN` handle.
+   *
+   * `contentDocument` is null (or throws) for a cross-origin frame: its content
+   * cannot be inspected from here, which is the honest answer for the caller.
+   */
+  function documents() {
+    var list = [{ prefix: '', doc: document, readable: true }]
+    var nodes = []
+    try {
+      nodes = Array.prototype.slice.call(document.querySelectorAll('iframe, frame'))
+    } catch (error) {
+      nodes = []
+    }
+    for (var i = 0; i < nodes.length; i += 1) {
+      var inner = null
+      try {
+        inner = nodes[i].contentDocument || null
+      } catch (error) {
+        inner = null
+      }
+      var marked = ''
+      try {
+        marked = String(nodes[i].getAttribute('data-dsh-frame') || '')
+      } catch (error) {
+        marked = ''
+      }
+      if (marked === '') marked = String(i + 1)
+      list.push({ prefix: 'f' + marked, doc: inner, readable: inner !== null && inner !== undefined })
+    }
+    return list
+  }
+
   var found = false
   var visible = false
+  var frame = ''
+  var scopes = documents()
   if (selector !== '') {
-    var element = null
-    try {
-      element = document.querySelector(selector)
-    } catch (error) {
-      // An invalid selector is a caller mistake, not a page state: report it as
-      // "not found" so the tool's own validation (and its message) owns the
-      // explanation instead of a raw DOMException reaching the transcript.
-      element = null
+    for (var s = 0; s < scopes.length; s += 1) {
+      var scope = scopes[s]
+      if (scope.readable !== true) continue
+      var element = null
+      try {
+        element = scope.doc.querySelector(selector)
+      } catch (error) {
+        // An invalid selector is a caller mistake, not a page state: report it as
+        // "not found" so the tool's own validation (and its message) owns the
+        // explanation instead of a raw DOMException reaching the transcript.
+        element = null
+      }
+      if (element === null || element === undefined) continue
+      if (found === false) {
+        found = true
+        frame = scope.prefix
+      }
+      if (isVisible(element)) {
+        visible = true
+        frame = scope.prefix
+        break
+      }
     }
-    found = element !== null && element !== undefined
-    visible = found === true && isVisible(element)
   } else {
-    var haystack = ''
-    try {
-      var body = document.body
-      haystack = body === null || body === undefined ? '' : String(body.innerText || body.textContent || '')
-    } catch (error) {
-      haystack = ''
+    for (var t = 0; t < scopes.length; t += 1) {
+      var page = scopes[t]
+      if (page.readable !== true) continue
+      var haystack = ''
+      try {
+        var body = page.doc.body
+        haystack = body === null || body === undefined ? '' : String(body.innerText || body.textContent || '')
+      } catch (error) {
+        haystack = ''
+      }
+      if (haystack.indexOf(text) === -1) continue
+      found = true
+      visible = true
+      frame = page.prefix
+      break
     }
-    found = haystack.indexOf(text) !== -1
-    visible = found
   }
 
   return {
@@ -85,5 +139,6 @@ function dshWait(input) {
     gone: gone,
     selector: selector,
     text: text,
+    frame: frame,
   }
 }

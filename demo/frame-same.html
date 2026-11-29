@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>同源 iframe</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 12px; }
+  table { border-collapse: collapse; margin-top: 8px; }
+  td, th { border: 1px solid #cbd5e1; padding: 2px 8px; font-size: 13px; }
+</style>
+</head>
+<body>
+  <h2>同源 iframe 内容</h2>
+  <p>帧内文字：这一段只存在于 iframe 的文档里。</p>
+  <p>
+    <button id="inner-btn" type="button">帧内按钮</button>
+    帧内点击 <span id="inner-count">count 0</span>
+  </p>
+  <p><label for="inner-input">帧内输入</label> <input id="inner-input" type="text" placeholder="在帧内输入文字" /></p>
+  <table>
+    <caption>帧内表格</caption>
+    <thead><tr><th>名称</th><th>数量</th></tr></thead>
+    <tbody>
+      <tr><td>苹果</td><td>3</td></tr>
+      <tr><td>香蕉</td><td>5</td></tr>
+    </tbody>
+  </table>
+  <script>
+    document.getElementById('inner-btn').addEventListener('click', function () {
+      const node = document.getElementById('inner-count')
+      node.textContent = 'count ' + String(Number(String(node.textContent).replace(/\D+/g, '')) + 1)
+    })
+  </script>
+</body>
+</html>

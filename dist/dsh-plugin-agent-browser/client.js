@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 70
+    const CLIENT_REV = 71
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -2413,14 +2413,15 @@ window.__ModuleLoader__.load({
           ticks += 1
           if (probe?.invalid === true) throw new Error('wait needs a selector or text to look for')
           const waitedMs = Date.now() - started
+          const where = typeof probe?.frame === 'string' && probe.frame !== '' ? { frame: probe.frame } : {}
           if (probe?.matched === true) {
-            return { ok: true, matched: true, found: probe.found === true, visible: probe.visible === true, gone: probe.gone === true, waitedMs, ticks, url: this.url() }
+            return { ok: true, matched: true, found: probe.found === true, visible: probe.visible === true, gone: probe.gone === true, waitedMs, ticks, url: this.url(), ...where }
           }
           if (isCancelled !== undefined && isCancelled() === true) {
-            return { ok: true, cancelled: true, matched: false, found: probe?.found === true, visible: probe?.visible === true, gone: probe?.gone === true, waitedMs, ticks, url: this.url() }
+            return { ok: true, cancelled: true, matched: false, found: probe?.found === true, visible: probe?.visible === true, gone: probe?.gone === true, waitedMs, ticks, url: this.url(), ...where }
           }
           if (waitedMs >= timeoutMs) {
-            return { ok: true, matched: false, timedOut: true, found: probe?.found === true, visible: probe?.visible === true, gone: probe?.gone === true, waitedMs, ticks, url: this.url() }
+            return { ok: true, matched: false, timedOut: true, found: probe?.found === true, visible: probe?.visible === true, gone: probe?.gone === true, waitedMs, ticks, url: this.url(), ...where }
           }
           await new Promise((resolve) => setTimeout(resolve, intervalMs))
         }

@@ -1097,16 +1097,18 @@ export function browserWaitTool(bridge) {
           gone: { type: 'boolean' },
           waitedMs: { type: 'integer' },
           url: { type: 'string' },
+          frame: { type: 'string' },
         },
         required: ['matched', 'waitedMs'],
       },
       render(_args, value) {
         const seconds = ((Number(value?.waitedMs) || 0) / 1000).toFixed(1)
+        const where = typeof value?.frame === 'string' && value.frame !== '' ? ` (inside iframe ${value.frame})` : ''
         if (value?.matched === true) {
           const state = value?.gone === true ? 'is gone' : 'appeared'
           return [{
             type: 'text',
-            text: `Condition met after ${seconds}s: ${state}. Snapshot again to see what is on the page now.`,
+            text: `Condition met after ${seconds}s: ${state}${where}. Snapshot again to see what is on the page now.`,
           }]
         }
         return [{
@@ -1151,6 +1153,7 @@ export function browserWaitTool(bridge) {
         gone: result?.gone === true,
         waitedMs: Math.round(Number(result?.waitedMs) || 0),
         ...(typeof result?.url === 'string' && result.url !== '' ? { url: result.url } : {}),
+        ...(typeof result?.frame === 'string' && result.frame !== '' ? { frame: result.frame } : {}),
       }
     },
     isConcurrencySafe() {
@@ -1248,7 +1251,9 @@ export function browserReadTool(bridge) {
       + 'the rows of every table under it. mode "text" (default) returns the visible text, whitespace-normalized '
       + 'and cut at maxChars (default 8000, max 40000). mode "table" returns up to maxTables tables (default 10) '
       + 'with caption, headers, rows (up to maxRows each, default 100) and row counts. Point it at a root with '
-      + 'loc (the stable css: path from a snapshot) or selector; no address means the whole page body. Reads only: '
+      + 'loc (the stable css: path from a snapshot) or selector; no address means the whole page body, including '
+      + 'same-origin iframes (each section is marked `[iframe f1 "…"]`; cross-origin frames are named but not read). '
+      + 'A `f1:css:…` loc reads inside that frame. Reads only: '
       + 'nothing is clicked, submitted or scrolled, so no approval is needed and it works in every phase. Use it '
       + 'instead of browser_snapshot when you want the words on the page, not the controls.',
     parameters: {
@@ -1280,6 +1285,7 @@ export function browserReadTool(bridge) {
               type: 'object',
               properties: {
                 caption: { type: 'string' },
+                frame: { type: 'string' },
                 headers: { type: 'array', items: { type: 'string' } },
                 rows: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
                 rowCount: { type: 'integer' },
@@ -1312,9 +1318,10 @@ export function browserReadTool(bridge) {
           const lines = [`Read ${tables.length} table(s) under ${rootName}.`]
           tables.forEach((table, index) => {
             const caption = typeof table?.caption === 'string' && table.caption !== '' ? ` — ${table.caption}` : ''
+            const inFrame = typeof table?.frame === 'string' && table.frame !== '' ? ` (in iframe ${table.frame})` : ''
             const rowCount = Number(table?.rowCount) || 0
             lines.push('')
-            lines.push(`Table ${index + 1}${caption} (${rowCount} row(s))`)
+            lines.push(`Table ${index + 1}${caption}${inFrame} (${rowCount} row(s))`)
             if (Array.isArray(table?.headers) && table.headers.length > 0) lines.push(`  ${table.headers.join(' | ')}`)
             const rows = Array.isArray(table?.rows) ? table.rows : []
             for (const row of rows.slice(0, 50)) lines.push(`  ${(Array.isArray(row) ? row : []).join(' | ')}`)
@@ -1340,8 +1347,8 @@ export function browserReadTool(bridge) {
       if (addresses.length > 1) throw new Error('pass at most one of ref, loc or selector')
       const address = {}
       if (addresses.length === 1) address[addresses[0]] = String(args[addresses[0]]).trim()
-      if (address.loc !== undefined && address.loc.slice(0, 4) !== 'css:') {
-        throw new Error('loc must start with "css:" (copy the loc="css:…" value from a snapshot)')
+      if (address.loc !== undefined && /^(f\d+:)?css:/.test(address.loc) === false) {
+        throw new Error('loc must start with "css:" (or "f1:css:" for a locator inside a same-origin frame); copy the loc="…" value from a snapshot')
       }
       const readInt = (name, fallback, low, high) => {
         if (args?.[name] === undefined) return fallback
@@ -1370,6 +1377,7 @@ export function browserReadTool(bridge) {
         const tables = Array.isArray(result?.tables) ? result.tables : []
         value.tables = tables.filter((table) => table !== null && typeof table === 'object').map((table) => ({
           caption: typeof table.caption === 'string' ? table.caption : '',
+          frame: typeof table.frame === 'string' ? table.frame : '',
           headers: Array.isArray(table.headers) ? table.headers.map((cell) => String(cell)) : [],
           rows: Array.isArray(table.rows) ? table.rows.map((row) => (Array.isArray(row) ? row.map((cell) => String(cell)) : [])) : [],
           rowCount: Number.isInteger(table.rowCount) && table.rowCount >= 0 ? table.rowCount : 0,
@@ -1569,6 +1577,7 @@ export function browserPickTool(bridge) {
           },
           waitedMs: { type: 'integer' },
           url: { type: 'string' },
+          frame: { type: 'string' },
         },
         required: ['picked', 'waitedMs'],
       },
@@ -1627,7 +1636,8 @@ export function browserPickTool(bridge) {
           : 'No stable path was found; act quickly with the point coordinates before the page scrolls or re-renders'
         return [{
           type: 'text',
-          text: `The person picked ${role}${name === '' ? '' : ` "${name}"`} (${where}). ${how}. `
+          text: `The person picked ${role}${name === '' ? '' : ` "${name}"`} (${where})`
+            + `${typeof value.frame === 'string' && value.frame !== '' ? ` inside iframe ${value.frame}` : ''}. ${how}. `
             + 'Picking itself did not click the page, and the page state is unchanged.',
         }]
       },
@@ -1724,6 +1734,7 @@ export function browserPickTool(bridge) {
           },
           waitedMs,
           ...(typeof result.url === 'string' && result.url !== '' ? { url: result.url } : {}),
+          ...(typeof result.frame === 'string' && result.frame !== '' ? { frame: result.frame } : {}),
         }
       }
       return {
@@ -2201,7 +2212,7 @@ export function browserFillTool(bridge) {
         if ([loc, ref, selector].filter((value) => value !== '').length !== 1) {
           throw new Error(`fields[${index}] needs exactly one of loc, ref or selector`)
         }
-        if (loc !== '' && !loc.startsWith('css:')) throw new Error(`fields[${index}].loc must be a css: locator, e.g. "css:#email"`)
+        if (loc !== '' && /^(f\d+:)?css:/.test(loc) === false) throw new Error(`fields[${index}].loc must be a css: locator (or f1:css: inside a same-origin frame), e.g. "css:#email"`)
         if (typeof field.value !== 'string') throw new Error(`fields[${index}].value must be a string`)
         return {
           ...(loc === '' ? {} : { loc }),
@@ -2221,7 +2232,7 @@ export function browserFillTool(bridge) {
         if ([loc, ref, selector].filter((value) => value !== '').length !== 1) {
           throw new Error('submit needs exactly one of loc, ref or selector')
         }
-        if (loc !== '' && !loc.startsWith('css:')) throw new Error('submit.loc must be a css: locator, e.g. "css:#save"')
+        if (loc !== '' && /^(f\d+:)?css:/.test(loc) === false) throw new Error('submit.loc must be a css: locator (or f1:css: inside a same-origin frame), e.g. "css:#save"')
         submit = { ...(loc === '' ? {} : { loc }), ...(ref === '' ? {} : { ref }), ...(selector === '' ? {} : { selector }) }
       } else if (args?.submit !== undefined) {
         throw new Error('submit must be a boolean or an address object')

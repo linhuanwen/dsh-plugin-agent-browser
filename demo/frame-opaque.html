@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>另一个页面</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 12px; }
+</style>
+</head>
+<body>
+  <h2>第二个 iframe</h2>
+  <p>这一页用来观察：截图里两个 iframe 如何并排显示。</p>
+  <p><button id="other-btn" type="button">第二个 iframe 按钮</button> <span id="other-count">count 0</span></p>
+  <script>
+    document.getElementById('other-btn').addEventListener('click', function () {
+      const node = document.getElementById('other-count')
+      node.textContent = 'count ' + String(Number(String(node.textContent).replace(/\D+/g, '')) + 1)
+    })
+  </script>
+</body>
+</html>

@@ -140,13 +140,52 @@ function dshAction(op, params) {
   /** The document that owns a ref, or null when the frame is gone. */
   function frameDocument(prefix) {
     if (!prefix) return document
-    var host = document.querySelector('[data-dsh-frame="' + prefix + '"]')
+    var host = frameHostOf(prefix)
     if (!host) return null
     try {
       return host.contentDocument || null
     } catch (error) {
       return null
     }
+  }
+
+  /** The `<iframe>` host a `fN` prefix names, or null. */
+  function frameHostOf(frame) {
+    if (!frame) return null
+    try {
+      return document.querySelector('[data-dsh-frame="' + frame + '"]')
+    } catch (error) {
+      return null
+    }
+  }
+
+  /**
+   * A box measured inside a frame is frame-relative, but real input goes to the
+   * top-level viewport, so the host iframe's own offset has to be added back.
+   *
+   * The host is scrolled into view first: a frame below the fold cannot receive
+   * a click even when the element inside it is already centred inside the frame.
+   * @returns {{x: number, y: number, width: number, height: number}}
+   */
+  function viewportPointOf(box, ownFrame) {
+    var point = {
+      x: Math.round(box.left + box.width / 2),
+      y: Math.round(box.top + box.height / 2),
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+    }
+    if (!ownFrame) return point
+    var host = frameHostOf(ownFrame)
+    if (!host) return point
+    try {
+      host.scrollIntoView({ block: 'center', inline: 'center' })
+    } catch (error) {
+      // A detached or fixed host still has a rect.
+    }
+    var hostBox = host.getBoundingClientRect()
+    point.x += Math.round(hostBox.left)
+    point.y += Math.round(hostBox.top)
+    return point
   }
 
   function resolve(ref) {
@@ -965,31 +1004,21 @@ function dshAction(op, params) {
   } catch (error) {
     // Scrolling is best effort: a detached or fixed element still has a rect.
   }
-
-  var rect = element.getBoundingClientRect()
-  var info = describe(element, doc)
-  var center = {
-    x: Math.round(rect.left + rect.width / 2),
-    y: Math.round(rect.top + rect.height / 2),
-    width: Math.round(rect.width),
-    height: Math.round(rect.height),
-  }
-
-  // Inside a frame the rect is frame-relative, but mouse events go to the
-  // top-level viewport, so the iframe's own offset has to be added.
+  // A frame below the fold cannot receive a click even when the element inside
+  // it is centred inside the frame: bring the host into view too.
   if (frame) {
-    var host = document.querySelector('[data-dsh-frame="' + frame + '"]')
+    var host = frameHostOf(frame)
     if (host) {
       try {
         host.scrollIntoView({ block: 'center', inline: 'center' })
       } catch (error) {
         // Same best-effort rule as above.
       }
-      var hostRect = host.getBoundingClientRect()
-      center.x += Math.round(hostRect.left)
-      center.y += Math.round(hostRect.top)
     }
   }
+
+  var rect = element.getBoundingClientRect()
+  var info = describe(element, doc)
 
   // Every refusal carries how the caller addressed the target, so the host can
   // say `selector "#covered"` instead of `ref ""` in the error text.
@@ -1082,14 +1111,20 @@ function dshAction(op, params) {
     // on `mouseover` need it before the cards can be clicked individually.
     function hoverPayload() {
       var hoverBox = element.getBoundingClientRect()
-      var plain = {
-        x: Math.round(hoverBox.left + hoverBox.width / 2),
-        y: Math.round(hoverBox.top + hoverBox.height / 2),
-        width: Math.round(hoverBox.width),
-        height: Math.round(hoverBox.height),
+      if (hoverBox.width === 0 || hoverBox.height === 0) {
+        return fail('out_of_view', who({ info: info, rect: { x: 0, y: 0, width: 0, height: 0 } }))
       }
-      if (hoverBox.width === 0 || hoverBox.height === 0) return fail('out_of_view', who({ info: info, rect: plain }))
-      if (!frame) {
+      var plain
+      if (frame) {
+        // The pointer the page sees is the panel's: translate to the top viewport.
+        plain = viewportPointOf(hoverBox, frame)
+      } else {
+        plain = {
+          x: Math.round(hoverBox.left + hoverBox.width / 2),
+          y: Math.round(hoverBox.top + hoverBox.height / 2),
+          width: Math.round(hoverBox.width),
+          height: Math.round(hoverBox.height),
+        }
         var hoverPick = pickPoint(element, hoverBox)
         if (hoverPick.ok !== true) {
           return fail(hoverPick.error || 'occluded', who({ info: info, behind: hoverPick.behind, point: plain }))
@@ -1111,29 +1146,6 @@ function dshAction(op, params) {
   }
 
   if (op === 'drag') {
-    /**
-     * Where a box sits in the top-level viewport.
-     *
-     * A box measured inside an iframe is frame-relative, but the pointer the
-     * page sees is the panel's: the frame's own offset has to be added back.
-     */
-    function viewportPointOf(node, box, ownFrame) {
-      var point = {
-        x: Math.round(box.left + box.width / 2),
-        y: Math.round(box.top + box.height / 2),
-        width: Math.round(box.width),
-        height: Math.round(box.height),
-      }
-      if (!ownFrame) return point
-      var hostNode = document.querySelector('[data-dsh-frame="' + ownFrame + '"]')
-      if (hostNode) {
-        var hostBox = hostNode.getBoundingClientRect()
-        point.x += Math.round(hostBox.left)
-        point.y += Math.round(hostBox.top)
-      }
-      return point
-    }
-
     /**
      * Dispatch one pointer/mouse pair to whatever sits under (x, y).
      *
@@ -1257,7 +1269,7 @@ function dshAction(op, params) {
         if (anchoredBox.width === 0 || anchoredBox.height === 0) {
           return fail('out_of_view', { target: true, info: targetInfo, ...targetWho })
         }
-        to = viewportPointOf(anchored.element, anchoredBox, anchored.frame)
+        to = viewportPointOf(anchoredBox, anchored.frame)
       } else if (typeof input.toSelector === 'string' && input.toSelector !== '') {
         var chosen = pickSelector(input.toSelector, input.strict)
         if (chosen.error) {
@@ -1269,7 +1281,7 @@ function dshAction(op, params) {
         if (chosenBox.width === 0 || chosenBox.height === 0) {
           return fail('out_of_view', { target: true, info: targetInfo, ...targetWho })
         }
-        to = viewportPointOf(chosen.element, chosenBox, '')
+        to = viewportPointOf(chosenBox, '')
       } else if (typeof input.toRef === 'string' && input.toRef !== '') {
         var found = resolve(input.toRef)
         if (found.error) return fail(found.error, { target: true, ref: String(input.toRef || '') })
@@ -1279,7 +1291,7 @@ function dshAction(op, params) {
         if (foundBox.width === 0 || foundBox.height === 0) {
           return fail('out_of_view', { target: true, info: targetInfo, ...targetWho })
         }
-        to = viewportPointOf(found.element, foundBox, found.frame)
+        to = viewportPointOf(foundBox, found.frame)
       } else if (Number.isFinite(input.toX) && Number.isFinite(input.toY)) {
         to = { x: Math.round(input.toX), y: Math.round(input.toY) }
       } else if (Number.isFinite(input.dx) || Number.isFinite(input.dy)) {
@@ -1318,18 +1330,24 @@ function dshAction(op, params) {
   if (op === 'click') {
     function clickPayload() {
       var box = element.getBoundingClientRect()
-      var spot = {
-        x: Math.round(box.left + box.width / 2),
-        y: Math.round(box.top + box.height / 2),
-        width: Math.round(box.width),
-        height: Math.round(box.height),
-      }
       var now = describe(element, doc)
-      if (box.width === 0 || box.height === 0) return fail('out_of_view', who({ info: now, rect: spot }))
+      if (box.width === 0 || box.height === 0) {
+        return fail('out_of_view', who({ info: now, rect: { x: 0, y: 0, width: 0, height: 0 } }))
+      }
       if (isDisabled(element)) return fail('disabled', who({ info: now }))
-      // Inside a frame the point is already translated to the top viewport, so
-      // the top document's hit test is the wrong one; the frame path skips it.
-      if (!frame) {
+      var spot
+      if (frame) {
+        // Frame coordinates are relative to the sub-document; the panel's real
+        // input is hit-tested against the top-level viewport. Without this
+        // translation the click reports success and lands somewhere else.
+        spot = viewportPointOf(box, frame)
+      } else {
+        spot = {
+          x: Math.round(box.left + box.width / 2),
+          y: Math.round(box.top + box.height / 2),
+          width: Math.round(box.width),
+          height: Math.round(box.height),
+        }
         var picked = pickPoint(element, box)
         if (picked.ok !== true) {
           return fail(picked.error || 'occluded', who({ info: now, behind: picked.behind, point: spot }))

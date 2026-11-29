@@ -138,7 +138,7 @@ headless、远程控制、多浏览器后端、CDP 第二后端、跨 harness CL
 |---|---|---|
 | B1 操作补全 | `browser_wait`（等待条件）、标签页（list/switch/close）、上传（fileChooser）、拖拽、滚动到元素 | 都是「做完一件事」需要的动作，风险可控；上传/拖拽必须先过准入四问 |
 | B2 观察增强 | console / network 观测、快照语义（遮挡提示、`[ctx:]`、token 预算 + cursor）、`loc=` 稳定定位 | 让 agent 判断更准，不增加写风险；`loc=` 要处理「跨快照稳定性」 |
-| B3 高风险 | iframe 直连（`webContents.mainFrame.frames` 探针）、带 Cookie 的下载通道（TICKET-065 ✅ 1.5.30）、取消传播（TICKET-066 ✅ 1.5.31）、多标签并行（TICKET-064 ✅ 1.5.29） | 都触及宿主/Electron 边界或会放大副作用，必须单独规格 + 用户可见的关闭开关 |
+| B3 高风险 | iframe 直连（TICKET-067 ✅ 1.5.32 同源帧端到端；跨域仍需 `webContents.mainFrame.frames` 探针）、带 Cookie 的下载通道（TICKET-065 ✅ 1.5.30）、取消传播（TICKET-066 ✅ 1.5.31）、多标签并行（TICKET-064 ✅ 1.5.29） | 都触及宿主/Electron 边界或会放大副作用，必须单独规格 + 用户可见的关闭开关 |
 
 **Stage B 的前置条件**：阶段 A 四个 ticket 全部结案；SPEC-004 的 B1–B4 在至少两个真实能力上走通（证明契约可用）。
 

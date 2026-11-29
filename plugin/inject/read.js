@@ -44,33 +44,99 @@ function dshRead(input) {
     return number
   }
 
+  /**
+   * The `<iframe>` host a `fN` prefix names.
+   *
+   * The snapshot marks every same-origin frame it walked with
+   * `data-dsh-frame="1"`; the address form is `f1e2` for refs and `f1:css:…`
+   * for locators (the same convention `actions.js` resolves).
+   */
+  function frameHost(prefix) {
+    try {
+      return document.querySelector('[data-dsh-frame="' + String(prefix) + '"]')
+    } catch (error) {
+      return null
+    }
+  }
+
   function frameDocument(prefix) {
-    var frame = document.querySelector(prefix === '' ? 'iframe' : 'iframe[name="' + prefix + '"]')
-    // The snapshot gives iframes prefixed refs/locs (`f1:…`); resolve the frame
-    // index form first, then fall back to the first iframe for plain prefixes.
-    if (frame !== null && frame !== undefined) {
+    var host = frameHost(prefix)
+    var inner = null
+    if (host !== null && host !== undefined) {
       try {
-        return frame.contentDocument || null
+        inner = host.contentDocument || null
       } catch (error) {
-        return null
+        inner = null
       }
+    }
+    if (inner !== null && inner !== undefined) return inner
+    // A frame that has not been snapshotted yet carries no `data-dsh-frame`;
+    // fall back to document order, which is the numbering the next snapshot
+    // will assign (same rule as `frames()` below).
+    var list = frames()
+    var wanted = 'f' + String(prefix)
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i].prefix === wanted) return list[i].doc
     }
     return null
   }
 
+  /**
+   * Every frame in document order with its `fN` prefix and document.
+   *
+   * A frame that was never snapshotted has no `data-dsh-frame` yet; numbering it
+   * by document order matches what the next snapshot will assign.
+   */
+  function frames() {
+    var nodes = []
+    try {
+      nodes = Array.prototype.slice.call(document.querySelectorAll('iframe, frame'))
+    } catch (error) {
+      nodes = []
+    }
+    var list = []
+    for (var i = 0; i < nodes.length; i += 1) {
+      var node = nodes[i]
+      var inner = null
+      try {
+        inner = node.contentDocument || null
+      } catch (error) {
+        inner = null
+      }
+      var marked = ''
+      try {
+        marked = String(node.getAttribute('data-dsh-frame') || '')
+      } catch (error) {
+        marked = ''
+      }
+      if (marked === '') marked = String(i + 1)
+      var src = ''
+      try {
+        src = String(node.getAttribute('src') || '')
+      } catch (error) {
+        src = ''
+      }
+      list.push({ prefix: 'f' + marked, src: src, doc: inner })
+    }
+    return list
+  }
+
   function resolveLoc(locator) {
     var text = String(locator || '')
+    var prefixed = /^(f\d+):([\s\S]*)$/.exec(text)
+    var frame = null
+    var doc = document
+    // `f1:css:…` re-enters the frame the snapshot prefixed with `f1`.
+    if (prefixed !== null) {
+      var inner = frameDocument(prefixed[1].slice(1))
+      if (inner === null) return { error: 'stale_loc', matched: 0 }
+      frame = inner
+      doc = inner
+      text = prefixed[2]
+    }
     if (text.slice(0, 4) !== 'css:') return { error: 'bad_loc', matched: 0 }
     var path = text.slice(4)
-    var frame = null
-    var match = /^(f\d+):(.*)$/.exec(path)
-    if (match !== null) {
-      frame = frameDocument(match[1])
-      path = match[2]
-      if (frame === null) return { error: 'stale_loc', matched: 0 }
-    }
     if (path === '') return { error: 'bad_loc', matched: 0 }
-    var doc = frame === null ? document : frame
     var element = null
     try {
       element = doc.querySelector(path)
@@ -78,7 +144,7 @@ function dshRead(input) {
       return { error: 'bad_loc', matched: 0 }
     }
     if (element === null || element === undefined) return { error: 'stale_loc', matched: 0 }
-    return { element: element, doc: doc, frame: frame }
+    return { element: element, doc: doc, frame: prefixed === null ? null : prefixed[1] }
   }
 
   function resolveRef(ref) {
@@ -87,7 +153,7 @@ function dshRead(input) {
     var frame = null
     var match = /^(f\d+)(e\d+)$/.exec(text)
     if (match !== null) {
-      frame = frameDocument(match[1])
+      frame = frameDocument(match[1].slice(1))
       if (frame === null) return { error: 'stale_ref', matched: 0 }
       text = match[2]
     }
@@ -99,7 +165,7 @@ function dshRead(input) {
       return { error: 'bad_ref', matched: 0 }
     }
     if (element === null || element === undefined) return { error: 'stale_ref', matched: 0 }
-    return { element: element, doc: doc, frame: frame }
+    return { element: element, doc: doc, frame: match === null ? null : match[1] }
   }
 
   function resolveSelector(selector, strict) {
@@ -141,7 +207,8 @@ function dshRead(input) {
     return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 80)
   }
 
-  function pathOf(element) {
+  function pathOf(element, doc) {
+    var scope = doc === null || doc === undefined ? document : doc
     var tag = String(element.tagName || '').toLowerCase()
     if (tag === '') return ''
     var parts = []
@@ -150,7 +217,7 @@ function dshRead(input) {
       var name = String(node.tagName || '').toLowerCase()
       if (name === 'body' || name === 'html') break
       var id = node.getAttribute === undefined ? null : node.getAttribute('id')
-      if (typeof id === 'string' && id !== '' && document.querySelector('#' + id) === node) {
+      if (typeof id === 'string' && id !== '' && scope.querySelector('#' + id) === node) {
         parts.unshift('#' + id)
         break
       }
@@ -174,7 +241,7 @@ function dshRead(input) {
     var path = parts.join(' > ')
     var check = null
     try {
-      check = document.querySelector(path)
+      check = scope.querySelector(path)
     } catch (error) {
       return ''
     }
@@ -213,7 +280,7 @@ function dshRead(input) {
     return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 500)
   }
 
-  function readTable(table, maxRows) {
+  function readTable(table, maxRows, frame) {
     var caption = ''
     if (table.caption !== null && table.caption !== undefined) {
       caption = String(table.caption.innerText || table.caption.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200)
@@ -255,6 +322,7 @@ function dshRead(input) {
     }
     return {
       caption: caption,
+      frame: frame === undefined || frame === null ? '' : frame,
       headers: headers,
       rows: bodyRows,
       rowCount: rowCount,
@@ -289,11 +357,14 @@ function dshRead(input) {
     return fail('not_found', echo)
   }
 
+  var rootDoc = resolved === null || resolved.doc === undefined ? document : resolved.doc
+  var framePrefix = resolved === null || resolved.frame === undefined ? null : resolved.frame
+  var rootPath = pathOf(root, rootDoc)
   var rootInfo = {
     tag: String(root.tagName || '').toLowerCase(),
     role: roleOf(root),
     name: nameOf(root),
-    loc: pathOf(root) === '' ? '' : 'css:' + pathOf(root),
+    loc: rootPath === '' ? '' : (framePrefix === null ? '' : framePrefix + ':') + 'css:' + rootPath,
   }
 
   var url = ''
@@ -305,7 +376,28 @@ function dshRead(input) {
   var title = String(document.title || '')
 
   if (mode === 'text') {
-    var text = normalizedText(root)
+    var sections = []
+    if (resolved === null) {
+      // Whole page: the top document first, then every same-origin frame in
+      // document order. Cross-origin frames stay visible as a marker so the
+      // model knows content exists that this call cannot read.
+      sections.push(normalizedText(root))
+      var allFrames = frames()
+      for (var f = 0; f < allFrames.length; f += 1) {
+        var frameItem = allFrames[f]
+        var label = '[iframe ' + frameItem.prefix + ' "' + frameItem.src + '"]'
+        if (frameItem.doc === null || frameItem.doc === undefined) {
+          sections.push(label + ' — cross-origin, content not readable')
+          continue
+        }
+        var frameBody = frameItem.doc.body || frameItem.doc.documentElement
+        var frameText = frameBody === null || frameBody === undefined ? '' : normalizedText(frameBody)
+        sections.push(label + (frameText === '' ? ' (empty)' : '\n' + frameText))
+      }
+    } else {
+      sections.push(normalizedText(root))
+    }
+    var text = sections.join('\n\n').replace(/^\n+/, '')
     var totalChars = text.length
     var truncated = totalChars > maxChars
     if (truncated) text = text.slice(0, maxChars).replace(/\s+$/, '')
@@ -332,13 +424,34 @@ function dshRead(input) {
     }
   }
   var out = []
-  for (var t = 0; t < tables.length && out.length < maxTables; t += 1) out.push(readTable(tables[t], maxRows))
+  var totalTables = tables.length
+  var topPrefix = framePrefix === null ? '' : framePrefix
+  for (var t = 0; t < tables.length && out.length < maxTables; t += 1) out.push(readTable(tables[t], maxRows, topPrefix))
+  if (resolved === null) {
+    // Whole page: tables inside same-origin frames belong to the same answer,
+    // each tagged with the frame prefix its elements carry.
+    var tableFrames = frames()
+    for (var g = 0; g < tableFrames.length; g += 1) {
+      var held = tableFrames[g]
+      if (held.doc === null || held.doc === undefined) continue
+      var frameBody = held.doc.body || held.doc.documentElement
+      if (frameBody === null || frameBody === undefined) continue
+      var nested = []
+      try {
+        nested = Array.prototype.slice.call(frameBody.querySelectorAll('table'))
+      } catch (error) {
+        nested = []
+      }
+      totalTables += nested.length
+      for (var n = 0; n < nested.length && out.length < maxTables; n += 1) out.push(readTable(nested[n], maxRows, held.prefix))
+    }
+  }
   return {
     ok: true,
     mode: 'table',
     tables: out,
-    tableCount: tables.length,
-    truncated: tables.length > out.length,
+    tableCount: totalTables,
+    truncated: totalTables > out.length,
     root: rootInfo,
     url: url,
     title: title,

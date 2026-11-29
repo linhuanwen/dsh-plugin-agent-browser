@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>frames demo</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; }
+  h1 { font-size: 20px; }
+  .row { display: flex; gap: 24px; align-items: flex-start; }
+  iframe { border: 2px solid #94a3b8; border-radius: 8px; }
+  #top-count { font-weight: 700; color: #b91c1c; }
+</style>
+</head>
+<body>
+  <h1>iframe 夹具（TICKET-067）</h1>
+  <p>顶层按钮：<button id="top-btn" type="button">顶层按钮</button> 顶层点击 <span id="top-count">count 0</span></p>
+  <div class="row">
+    <iframe id="same" src="frame-same.html" width="420" height="260" title="同源 iframe"></iframe>
+    <iframe id="opaque" src="frame-opaque.html" width="420" height="260" title="另一页面 iframe"></iframe>
+  </div>
+  <script>
+    document.getElementById('top-btn').addEventListener('click', function () {
+      const node = document.getElementById('top-count')
+      node.textContent = 'count ' + String(Number(String(node.textContent).replace(/\D+/g, '')) + 1)
+    })
+  </script>
+</body>
+</html>
