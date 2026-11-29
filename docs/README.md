@@ -18,6 +18,7 @@
 | [002-official-alignment-spec.md](spec/002-official-alignment-spec.md) | B1–B11 / M1–M5 / U1–U7 与版本线 1.1.0–1.4.3 的对齐 |
 | [003-first-touch-approval-spec.md](spec/003-first-touch-approval-spec.md) | 站点级首次写动作确认：C1–C12 可验收契约、判定表、桥协议、面板规格、验收与回滚（实现见 TICKET-037–039） |
 | [004-capability-admission-spec.md](spec/004-capability-admission-spec.md) | 能力准入契约与两步走：准入四问、证据四件套、写动作三态语义、阶段 A 边界收口（040–043）与阶段 B 三层扩展 |
+| [005-next-capability-candidates.md](spec/005-next-capability-candidates.md) | 1.5 结项后的下一步候选（讨论稿）：取舍框架、12 个候选（find/diff/元素截图/交接摘要/策略面板/上游依赖…）、推荐排序与待拍板问题 |
 
 ## decisions/ —— 为什么要这样选
 
@@ -82,6 +83,7 @@
 | [launch-report-1.4.13.md](release/launch-report-1.4.13.md) | 1.4.13 Windows 首发的上线报告与签字 |
 | [release-notes-1.4.md](release/release-notes-1.4.md) | 1.4.x 的产物、行为变化、未验证项与回滚 |
 | [release-notes-1.5.md](release/release-notes-1.5.md) | 1.5.x 累积发布说明：1.5.0 信任闸门版（验证墙漏报修复 + 首次写动作确认）、1.5.4 写动作三态、1.5.5–1.5.25 阶段 B 能力（wait/loc/cursor/upload/寻址滚动/console 与 network 尾巴/标签页/拖拽/点选与框选/可见反馈/动作时间线/页面阅读/文件索引） |
+| [1.5-final-report.md](release/1.5-final-report.md) | **1.5 线结项报告**：能力矩阵（20 工具/21 错误码/26 配置/517 例）、边界与已知风险（含 R1 帧点击）、证据索引、版本产物表、全线回归结果与下一步建议 |
 | [g3-ptc-prompt.md](release/g3-ptc-prompt.md) / [g3-ptc-result.md](release/g3-ptc-result.md) | G3 PTC 冒烟门的提示词与执行结果 |
 | [profile-install-baseline.txt](release/profile-install-baseline.txt) | 装机事故前的依赖基线快照 |
 
