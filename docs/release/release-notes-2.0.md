@@ -11,12 +11,12 @@
 | 项 | 值 |
 |---|---|
 | 包名 / 版本 | `dsh-plugin-agent-browser` @ **2.0.0**（1.5.33 + TICKET-069 后台浏览器触发硬规则 + TICKET-070 会话级联网形态开关，见 §3） |
-| 产物 | `dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-2.0.0.tgz`，435,188 B / 36 文件；sha256 `d3a24ca1086b73e1a1b1088a7d3657e39660953c6240088e67121690bc1fad0d` |
+| 产物 | `dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-2.0.0.tgz`，435,782 B / 36 文件；sha256 `85db78a94d5a000bb2dc05681d51657a6f83d60fc2a67181ef21352ecd7a0265` |
 | 许可 / 元数据 | `license: MIT`、`private: false`、`engines.dsh: ">=0.2.2-rc.3 <0.3.0"`、peer `@deepseek-ai/schemastery ^3.19.0` |
 | 新增源文件 | `plugin/trigger.js`（默认清单 17 条、`normalizeSitePattern`、`matchedSite`、`decideFetch`、`refuseFetchReason`、`triggerText`）；`plugin/browse.js`（`BROWSE_SECTION` 段落、`parseBrowseInput` 别名表、`stickyShow`、`registerBrowseCommand`） |
 | 改动的源文件 | `plugin/config.js`（`trigger` 组 + `DEFAULT_TRIGGER`）、`plugin/index.js`（`Config.trigger`）、`plugin/apply.js`（`HOST_REV` 39→40、`TRIGGER_SECTION` 3051、`registerTriggerPrompt`、`createTriggerGuard`、`registerBrowsePrompt`、gate 增 `modeOf`）、`plugin/bridge.js`（`#modes` + `/mode` + 三个读路径的 `mode`）、`plugin/tools.js`（`send` 用 `stickyShow`）、`plugin/client.js`（`CLIENT_REV` 72→73、头部按钮、`console-message` 上行、`stampAgentInput`）、`plugin/inject/guards.js`（`REV` 5→6、四类 trusted 输入上报） |
-| 单测 | `553 / 553` 通过（`node --test plugin/test/*.test.mjs`）；新增 `trigger-rules.test.mjs` 12 例、`browse-mode.test.mjs` 16 例、`guards.test.mjs` 补 4 例 |
-| 单测文件 | 50 个（`plugin/test/*.test.mjs`） |
+| 单测 | `557 / 557` 通过（`node --test plugin/test/*.test.mjs`）；新增 `trigger-rules.test.mjs` 12 例、`browse-mode.test.mjs` 16 例、`mode-button.test.mjs` 4 例、`guards.test.mjs` 补 4 例 |
+| 单测文件 | 51 个（`plugin/test/*.test.mjs`） |
 | 文档一致性 | `node tools/check-docs.mjs` 七项全绿（配置字段 28、工具 20、YAML 17 顶层字段、decisions 12、B11、file:line 12、打包清单：9 个 inject 脚本 + 18 个宿主模块 + `dist/package.json` files） |
 
 ## 2. 安装 / 升级 / 卸载

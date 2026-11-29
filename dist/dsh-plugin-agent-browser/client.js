@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 73
+    const CLIENT_REV = 74
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -4078,6 +4078,7 @@ window.__ModuleLoader__.load({
         ),
         h('div', { style: S.badgeRow },
           h('span', { style: { ...S.badge, ...badgeInk(control.phase) } }, badgeLabel(control.phase, control.since)),
+          h(PanelModeButton, { sessionId }),
           h('span', { style: S.note },
             failure ?? (control.phase === 'needs_human'
               ? 'Page is asking for a human: finish it in the panel, then hand it back'
@@ -4750,6 +4751,19 @@ window.__ModuleLoader__.load({
       usePanelState()
       const [busy, setBusy] = React.useState(false)
       const [note, setNote] = React.useState('')
+      /**
+       * Breadcrumb for the DevTools one-liner (TICKET-070 §4.2): the header is a
+       * shared band whose overflow is clipped, so "the button is missing" has to
+       * be distinguishable from "the button never rendered".
+       */
+      React.useEffect(() => {
+        const face = globalThis.window ?? globalThis
+        const seen = face.__dshAgentBrowserModeButton
+        face.__dshAgentBrowserModeButton = {
+          rendered: Number(seen?.rendered ?? 0) + 1,
+          sessionId: typeof sessionId === 'string' ? sessionId : null,
+        }
+      }, [sessionId])
       if (typeof sessionId !== 'string' || sessionId === '') return null
       const current = modeOf(sessionId).mode
       const watching = current === 'watch'
@@ -4765,7 +4779,7 @@ window.__ModuleLoader__.load({
           .catch((error) => { setNote(String(error?.message ?? error)) })
           .finally(() => { setBusy(false) })
       }
-      return h('div', { style: S.modeWrap },
+      return h('div', { style: S.modeWrap, 'data-dsh-browse-mode': current },
         h('button', {
           type: 'button',
           style: watching ? S.modeOn : S.modeOff,
@@ -4776,6 +4790,37 @@ window.__ModuleLoader__.load({
           onClick: flip,
         }, watching ? '协作浏览' : '后台搜索'),
         note === '' ? null : h('span', { style: S.modeNote }, note))
+    }
+
+    /**
+     * The same switch, inside the panel (TICKET-070).
+     *
+     * The header button is the discoverable one, but the header is a shared band
+     * that clips its overflow, so a crowded title row can hide it. The panel is
+     * the one place a browser user is guaranteed to be looking, and it can never
+     * be clipped by somebody else's CSS. Both write the same host-held mode.
+     */
+    function PanelModeButton(props) {
+      const sessionId = props?.sessionId
+      const [busy, setBusy] = React.useState(false)
+      if (typeof sessionId !== 'string' || sessionId === '') return null
+      const current = modeOf(sessionId).mode
+      const watching = current === 'watch'
+      const flip = () => {
+        if (busy) return
+        setBusy(true)
+        void reportMode(sessionId, watching ? 'route' : 'watch', 'panel')
+          .finally(() => { setBusy(false) })
+      }
+      return h('button', {
+        type: 'button',
+        style: watching ? { ...S.modeOn, height: 20, padding: '0 8px', fontSize: 11 } : { ...S.modeOff, height: 20, padding: '0 8px', fontSize: 11 },
+        disabled: busy,
+        title: watching
+          ? '本对话：协作浏览。点一下回到后台搜索（优先 web_fetch）。'
+          : '本对话：后台搜索。点一下切到协作浏览（Agent 用这个面板干活）。',
+        onClick: flip,
+      }, watching ? '协作浏览' : '后台搜索')
     }
 
     // ---------------------------------------------------------------- plugin
@@ -4819,10 +4864,14 @@ window.__ModuleLoader__.load({
       // The conversation-level switch (TICKET-070). `openPanel` is passed in
       // rather than captured inside the component so the slot stays a pure
       // function of props and the effect that owns the sidebar can change.
+      // `order: -5` rather than a positive number: the header band clips its own
+      // overflow from the right, so a control that must never disappear belongs
+      // in the leading band, just after the preset label (-10) and ahead of the
+      // background-work chips (10, 20).
       ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
         name: 'conversation.session.header.actions',
         id: `${ID}-mode`,
-        order: 10,
+        order: -5,
       }, (props) => h(BrowseModeButton, {
         ...props,
         openPanel: () => { openTabIn(ctx, props?.sessionId) },

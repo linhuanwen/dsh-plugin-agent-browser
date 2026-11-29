@@ -1,6 +1,6 @@
 # TICKET-070 · 会话级「协作浏览 / 后台搜索」开关
 
-**状态**：✅ 已实现（单测 16 例全绿，真机目视项见 §4.2）· 2026-11-29 · 能力扩展（会话状态 + 提示词 + 相位联动 + 客户端按钮）
+**状态**：✅ 已实现（单测 20 例全绿；真机目视项见 §4.2）· 2026-11-29 · 能力扩展（会话状态 + 提示词 + 相位联动 + 客户端按钮）
 **依据**：[`docs/design/browser-trigger-rules.md`](../design/browser-trigger-rules.md) §1（两模式对照）、[`docs/decisions/012-browse-mode-switch.md`](../decisions/012-browse-mode-switch.md)（为什么不做成两个 preset）
 **来源**：用户 m00143（"两个模式"的想法）、m00201（先讨论"1 是否够、是否必须 3"）、m00323（"点一下开关 = 立刻开面板，本对话转入协作模式，再点一下回默认后台"；位置先放会话头部）、m00681（"更新完之后就当做 2.0.0 版本"）
 **前置**：[`docs/tickets/035-tool-routing-prompt.md`](035-tool-routing-prompt.md)（提示词段与 `/health` 诊断）、[`docs/tickets/069-browser-trigger-rules.md`](069-browser-trigger-rules.md)（后台规则段，本工单让它在协作模式下退场）、[`docs/decisions/002-human-input-during-agent.md`](../decisions/002-human-input-during-agent.md)（人一动手 agent 就让位）
@@ -63,16 +63,19 @@
 - `client.js` 侧 `noteHumanInput`：同一手势 400ms 抑制窗（一次点击会连带 keyup/focus 等），已是 `taken_over`/`needs_human` 时直接返回，否则 `reportPhase(sessionId, 'taken_over', …)`。
 - 反方向本来就是对的：`bridge.#assert` 在 `taken_over` 下挡 `INPUT_TYPES` + `tabs switch/close` + `pick`，放行 `READ_TYPES`。
 
-### 3.6 会话头部按钮（`plugin/client.js`，`CLIENT_REV` 72 → 73）
+### 3.6 会话头部按钮（`plugin/client.js`，`CLIENT_REV` 72 → 74）
 
-- 槽位 `conversation.session.header.actions`（`kind: 'list'`、`scope: 'session'`），注册 `id: '${ID}-mode'`、`order: 10`。
+- 槽位 `conversation.session.header.actions`（`kind: 'list'`、`scope: 'session'`），注册 `id: '${ID}-mode'`、`order: -5`。
+- **为什么是负数**：2.0.0 首版用了 `order: 10`，装机后用户报"标题旁没出现按钮"。读宿主 CSS 才看清 `.titleCluster`（`ConversationRoot.module.css`）是 `overflow: clip` + `mask-image` 渐隐，注释原文 "Header actions do not shrink, so on a narrow row they overflow the cluster. The cluster clips them, hit testing included…"；而正的 order 已被 `subagent-catalog`(10)、`job-list`(20) 占着。负数段（`agent-preset` 是 -10）在裁剪区**之前**，所以把开关放在那里。
+- 同一原因导致第二个入口：面板自己的 badge 行加了一枚同样的开关（`PanelModeButton`，注册在 `Panel` 里，不是新槽位）。面板永远不会被别人的 CSS 裁掉，所以即使标题行再挤，开关也一定看得见。两个入口写的是同一个宿主状态。
 - 状态来自 `modeOf(sessionId)`（本地 Map，由 `/pending` 的 `modes` 与 `POST /mode` 的回执更新），**不做乐观更新**：按钮亮不亮以宿主回执为准，与 `PlanChip` 读投影的做法一致。
 - 文案两态：`协作浏览` / `后台搜索`；点击 `reportMode(sessionId, watching ? 'route' : 'watch', 'header')`，切进 `watch` 时顺手 `openTabIn()`（用户的 m00323 原话："点一下开关 = 立刻开面板"）。
+- 排障钩子：组件挂载时写 `window.__dshAgentBrowserModeButton = { rendered, sessionId }`，根节点带 `data-dsh-browse-mode="route|watch"`。于是"看不见"能被拆成三种可判定的情况——属性存在但没画出来（被裁）、属性不存在（没渲染/没挂载）、属性里 `rendered` 不涨（组件抛错被 error boundary 吞了）。
 - 槽位 summary 明写"overflow is clipped and faded before the utilities, so overlays must portal"——本按钮没有弹层，所以不涉及 portal；将来加菜单必须 `createPortal`。
 
 ## 4. 证据
 
-### 4.1 单测（`plugin/test/browse-mode.test.mjs`，16 例；另补 `guards.test.mjs` 4 例）
+### 4.1 单测（`plugin/test/browse-mode.test.mjs` 16 例 + `plugin/test/mode-button.test.mjs` 4 例；另补 `guards.test.mjs` 4 例）
 
 - 词汇表与默认值；命令别名与拼错（`unknown argument "wotch"`，且不翻开关）；
 - `stickyShow` 六种组合（`watch` 把 `always` 降 `once`、`manual` 仍是 `never`、`route` 原样）；
@@ -87,6 +90,8 @@
 
 同时修正两处因本工单而失效的既有断言：`guards.test.mjs`（`rev: 5` → `6`，并断言四个新监听各一个）、`lifecycle.test.mjs`（原来断言"只 inject 一次 `webServer`"，现在还有 `commands`——改为按依赖查找而不是按位置/计数）。
 
+`mode-button.test.mjs` 单独覆盖"按钮到底渲染了没有"这一层，因为 2.0.0 首版的缺陷正是"注册成功但用户看不见"：它在 `vm` 里跑真 `client.js`，断言①注册的 `order` 是 `-5`（不在裁剪区）；②给了 `sessionId` 就渲染出 `后台搜索` 且根节点带 `data-dsh-browse-mode="route"`；③没给 `sessionId` 就渲染 `null`（不是空壳芯片）；④挂载钩子写下 `__dshAgentBrowserModeButton`，且重渲染时 `rendered` 递增。
+
 ### 4.2 真机（2.0.0 装机后：可自动验的部分 + 待目视确认的部分）
 
 **已经由脚本/单测钉住、不需要人看的**：
@@ -99,11 +104,12 @@
 **必须由人在面板里目视确认的**（宿主桥的 token 是每进程随机、只经 discovery 下发给面板，agent 侧拿不到，`/health` 直连是 403；且面板隐藏时 `browser_screenshot` / `browser_eval` 会被 `approval_required` 挡下，所以这一步无法自动化）：
 
 - [ ] 会话标题旁出现 `后台搜索` 按钮，点一下变 `协作浏览` 且侧栏立刻展开；再点回 `后台搜索`；
+- [ ] 面板内的 badge 行也有一枚同样的开关（首版没给用户看到头部按钮时的兜底入口）；
 - [ ] 点完进入 `watch` 后，跑一条多步任务，侧栏只开一次、不反复抢焦；
 - [ ] 在面板里直接点一下页面：徽章自动变「你已接管」，随后一次 `browser_click` 拿到 `panel_taken_over`；点「交还 Agent」后恢复；
 - [ ] `browser_pick` 点选与页面内滚动都不触发接管。
 
-（前三项若不对，排查顺序：①刷新页面让 `client.js` 的 `CLIENT_REV 73` 生效；②`browser_open` 一次让页面重注 `guards.js` 的 `REV 6`；③`browser_timeline` 看 `mode local` / `human input` 两条记录有没有出现。）
+（前两项若不对，先看 `window.__dshAgentBrowserModeButton`：`{ rendered: 0 }` 或 `undefined` = 组件没挂上；有值却仍看不见 = 被标题行的 `overflow: clip` 裁掉，此时用面板里那枚开关先顶着。其余三项若不对，排查顺序：①刷新页面让 `client.js` 的 `CLIENT_REV 74` 生效；②`browser_open` 一次让页面重注 `guards.js` 的 `REV 6`；③`browser_timeline` 看 `mode local` / `human input` 两条记录有没有出现。）
 
 ## 5. 不做
 
@@ -120,8 +126,8 @@
 - [x] `/browse` 命令经 `ctx.inject(['commands'])` 注册，拼错不翻开关
 - [x] `stickyShow` 在 `watch` 下把 `always` 降为 `once`
 - [x] `inject/guards.js` `REV = 6`，四类输入 + 三道豁免 + `console.warn` 上报
-- [x] `client.js` `CLIENT_REV = 73`，头部按钮 + `console-message` → `taken_over`
-- [x] `plugin/test/browse-mode.test.mjs` 16 例全绿（含 `/health` 随会话形态翻转）；`guards.test.mjs` 补 4 例；全量 **553 / 553**
+- [x] `client.js` `CLIENT_REV = 74`，头部按钮（`order: -5`，避开标题行裁剪）+ 面板内同款开关 + `console-message` → `taken_over`
+- [x] `plugin/test/browse-mode.test.mjs` 16 例全绿（含 `/health` 随会话形态翻转）；`mode-button.test.mjs` 4 例；`guards.test.mjs` 补 4 例；全量 **557 / 557**
 - [x] `node tools/check-docs.mjs` 七项全绿（打包清单 9 inject + 18 宿主模块）
 - [x] 两份 README 的开关说明（`dist/.../README.md` 的「两种联网形态」节 + 根 README 的 `trigger.mode` 行）与 `docs/README.md` 计数（70 张工单 / 12 篇决策）
 - [ ] 真机目视四项（§4.2 下半段：头部按钮、watch 不抢焦、人一碰就让位、pick 与滚动不触发）
