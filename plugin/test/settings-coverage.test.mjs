@@ -330,6 +330,43 @@ test('the site list is a multi-line editor with the built-in list one click away
   assert.match(words(tree), /4 条，保存后整表替换/, 'the row must say how many entries are staged')
 })
 
+/**
+ * TICKET-074: the rule behind this list is one click away, and the URL comes from
+ * the host.
+ *
+ * Two separate failure modes this pins: a link that the page hardcodes (so a
+ * renamed document 404s silently for every downloader), and a link that renders
+ * as a dead `#` when the host has nothing to say. The second is why the control
+ * is absent rather than empty.
+ */
+test('the site list links to the full rule, using the URL the host hands down', async () => {
+  const url = 'https://example.invalid/blob/main/docs/design/browser-trigger-rules.md'
+  const config = {}
+  const settings = normalizeConfig(config)
+  const values = snapshotConfig(config, settings)
+
+  const withLink = await loadPage({ values, fields: CONFIG_FIELDS, builtin: { 'trigger.sites': ['amap.com'] }, links: { 'trigger.sites': url } })
+  withLink.React.render(withLink.page.Component)
+  withLink.React.flush()
+  await settle()
+  await settle()
+  const tree = withLink.React.render(withLink.page.Component)
+  const anchor = find(tree, (node) => node.type === 'a' && typeof node.children === 'string' && node.children.includes('判定规则'))
+  assert.notEqual(anchor, null, 'the site row must link to the full rule')
+  assert.equal(anchor.props.href, url, 'the href must be what the host sent, not a copy in the page')
+  assert.equal(anchor.props.target, '_blank', 'it opens beside the app, not in place of it')
+  assert.equal(anchor.props.rel, 'noopener noreferrer')
+
+  // No link from the host means no link on the page - not a button that goes nowhere.
+  const withoutLink = await loadPage({ values, fields: CONFIG_FIELDS, builtin: { 'trigger.sites': ['amap.com'] } })
+  withoutLink.React.render(withoutLink.page.Component)
+  withoutLink.React.flush()
+  await settle()
+  await settle()
+  const bare = withoutLink.React.render(withoutLink.page.Component)
+  assert.equal(find(bare, (node) => node.type === 'a' && typeof node.children === 'string' && node.children.includes('判定规则')), null)
+})
+
 /** Every string a node tree renders, flattened. */
 function words(tree) {
   const out = []

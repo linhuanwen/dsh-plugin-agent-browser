@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 77
+    const CLIENT_REV = 78
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -4604,6 +4604,8 @@ window.__ModuleLoader__.load({
       sites: { minWidth: 260, maxWidth: 320, minHeight: 96, padding: '5px 8px', borderRadius: 6, border: '1px solid rgba(127,127,127,0.4)', background: 'transparent', color: 'inherit', fontSize: 13, fontFamily: 'inherit', lineHeight: 1.5, resize: 'vertical' },
       sitesTools: { display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap', marginTop: 2 },
       sitesList: { maxHeight: 160, overflowY: 'auto', border: '1px solid rgba(127,127,127,0.26)', borderRadius: 6, padding: '6px 8px', marginTop: 4, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, lineHeight: 1.5 },
+      // A real link, not the `link` button style: this one leaves the app.
+      docLink: { fontSize: 12, color: '#3370ff', textDecoration: 'none', marginLeft: 'auto', whiteSpace: 'nowrap' },
     }
 
     /** Thousands separators, because these numbers are read, not computed with. */
@@ -4895,6 +4897,10 @@ window.__ModuleLoader__.load({
           // unusable for hosts ("cn.bing.com/maps" reads like a typo) and gives
           // nowhere to put a comment about why an entry is there.
           const suggested = doc?.builtin?.[field.path.join('.')] ?? []
+          // TICKET-074: the rule behind this list is longer than a hint line can
+          // carry, and shortening it is how it gets misread. The URL arrives from
+          // the host so the path lives next to `decideFetch`, not in a copy here.
+          const reference = doc?.links?.[field.path.join('.')] ?? ''
           const shown = openLists.has(field.path.join('.'))
           return h('div', { style: { display: 'flex', flexDirection: 'column' } },
             h('textarea', {
@@ -4918,7 +4924,14 @@ window.__ModuleLoader__.load({
               }, items.length === 0 ? '把内置清单填进来当起点' : '用内置清单覆盖'),
               items.length === 0
                 ? h('span', { style: SET_S.fieldHint }, '空 = 用内置清单')
-                : h('span', { style: SET_S.fieldHint }, `${items.length} 条，保存后整表替换`)),
+                : h('span', { style: SET_S.fieldHint }, `${items.length} 条，保存后整表替换`),
+              reference === '' ? null : h('a', {
+                href: reference,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                style: SET_S.docLink,
+                title: reference,
+              }, '完整判定规则 ↗')),
             shown && suggested.length > 0
               ? h('div', { style: SET_S.sitesList }, suggested.map((entry) => h('div', { key: entry }, entry)))
               : null)

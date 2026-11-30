@@ -10,8 +10,17 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { Bridge, BRIDGE_PREFIX } from '../bridge.js'
-import { CONFIG_FIELDS, createConfigChannel, restartKeysFor, snapshotConfig } from '../apply.js'
+import {
+  CONFIG_FIELDS,
+  createConfigChannel,
+  restartKeysFor,
+  snapshotConfig,
+  TRIGGER_RULES_DOC,
+  TRIGGER_RULES_URL,
+} from '../apply.js'
 import { normalizeConfig } from '../config.js'
 import { BUILTIN_TRIGGER_SITES } from '../trigger.js'
 
@@ -260,6 +269,43 @@ test('GET /config carries the built-in trigger list without making it a field', 
   } finally {
     await bridge.close()
   }
+})
+
+/**
+ * TICKET-074: the "full rule" link is handed down by the host, and the file it
+ * points at exists in this repository.
+ *
+ * The second half is the part that only a test can hold: the URL names a path
+ * on the published branch, so renaming or moving the document turns the link
+ * into a 404 that nobody sees until a user clicks it. Before the repository was
+ * pushed, *every* such URL answered 404 — which is why 2.3.0 shipped without one.
+ */
+test('GET /config carries the rule-document link without making it a field', async () => {
+  const config = {}
+  const channel = createConfigChannel(fakeCtx(fakeEditor()), config, normalizeConfig(config))
+  const bridge = bridgeWith(channel)
+  const { base, auth } = await start(bridge)
+  try {
+    const body = await (await fetch(`${base}/config`, { headers: auth })).json()
+    assert.equal(body.links['trigger.sites'], TRIGGER_RULES_URL, 'the page must be told where the rule lives')
+    assert.equal('links' in body.fields, false, 'a link is not a config field')
+    const saved = await fetch(`${base}/config`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ patch: { routing: 'on' } }),
+    })
+    assert.equal((await saved.json()).links['trigger.sites'], TRIGGER_RULES_URL)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('the rule document the link names actually exists', async () => {
+  assert.match(TRIGGER_RULES_URL, /\/blob\/main\//, 'the link must name a branch, not a commit that can vanish')
+  assert.equal(TRIGGER_RULES_URL.endsWith(`/${TRIGGER_RULES_DOC}`), true)
+  const file = fileURLToPath(new URL(`../../${TRIGGER_RULES_DOC}`, import.meta.url))
+  const text = await readFile(file, 'utf8')
+  assert.match(text, /^# /m, 'a renamed document would leave this link pointing at nothing')
 })
 
 test('restartKeysFor names only the keys that need the plugin rebuilt', () => {

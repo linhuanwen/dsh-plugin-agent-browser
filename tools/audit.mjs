@@ -86,14 +86,17 @@ const installTarget = rootReadme.match(/dsh-plugin-agent-browser-(\d+\.\d+\.\d+)
 if (installTarget && installTarget[1] === version) ok(`根 README 安装示例：${installTarget[1]}`)
 else fail(`根 README 安装示例：${installTarget ? installTarget[1] : '未找到'}（期望 ${version}）`)
 
-// 取版本号最大的 release-notes-*.md：升大版本时不必再改这一行
+// 取最新的一份 release-notes-*.md。版本号可以带补丁位（2.3.1），补丁位优先；
+// 没有补丁位时视为 .0，这样 2.3.md 不会被 2.3.1.md 顶掉的问题不会发生——
+// 反而正是反过来：2.3.1 存在时它就是最新的。
 const releaseNotesFile = fs
   .readdirSync(path.join(ROOT, 'docs/release'))
-  .filter((name) => /^release-notes-\d+\.\d+\.md$/.test(name))
+  .filter((name) => /^release-notes-\d+\.\d+(\.\d+)?\.md$/.test(name))
   .sort((a, b) => {
-    const pa = a.match(/release-notes-(\d+)\.(\d+)\.md/)
-    const pb = b.match(/release-notes-(\d+)\.(\d+)\.md/)
-    return Number(pa[1]) - Number(pb[1]) || Number(pa[2]) - Number(pb[2])
+    const parse = (name) => name.match(/release-notes-(\d+)\.(\d+)(?:\.(\d+))?\.md/).slice(1, 4).map((part) => Number(part ?? 0))
+    const pa = parse(a)
+    const pb = parse(b)
+    return pa[0] - pb[0] || pa[1] - pb[1] || pa[2] - pb[2]
   })
   .pop()
 const releaseNotes = read(`docs/release/${releaseNotesFile}`)
@@ -130,7 +133,18 @@ const trackedTgz = execFileSync('git', ['ls-files', 'dist/dsh-plugin-agent-brows
   .split('\n')
   .filter((line) => line.endsWith('.tgz'))
 ok(`dist 内 tgz：${tgzFiles.length} 个（其中 git 跟踪的发布候选 ${trackedTgz.length} 个）`)
-if (tgzFiles.length > 13) fail(`dist 内 tgz 过多：${tgzFiles.length} 个（应 ≤13：9 个 1.4.x 回滚候选 + 最近 1.5 版本）`)
+// 判据不是「不超过 N 个」，而是「每个产物都有一个留它的理由」：要么是被 git 冻结的
+// 1.4.x 候选，要么在某份 release notes 里被写成回滚目标。写死上限的代价是每发一版
+// 就要往上加一个数——而一个「改了它就不报错」的检查，等于没有检查。
+const releaseNotesText = fs
+  .readdirSync(path.join(ROOT, 'docs/release'))
+  .filter((name) => /^release-notes-\d/.test(name))
+  .map((name) => read(`docs/release/${name}`))
+  .join('\n')
+const orphans = tgzFiles
+  .filter((name) => !trackedTgz.some((tracked) => tracked.endsWith(name)))
+  .filter((name) => !releaseNotesText.includes(name))
+if (orphans.length > 0) fail(`dist 内有无从追溯的 tgz：${orphans.join(', ')}（既非冻结候选，也没有任何 release notes 把它写为回滚目标）`)
 
 /* ---------------- C. 代码-产物一致性 ---------------- */
 let parity = 0

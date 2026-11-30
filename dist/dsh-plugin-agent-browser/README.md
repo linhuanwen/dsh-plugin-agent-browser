@@ -219,6 +219,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 改这份清单不必手敲：设置页里这一栏是**每行一条的多行框**，旁边有「查看内置清单（17 条）」和「把内置清单填进来当起点」两个按钮——想删掉其中一条、或只留地图和登录墙，先把它填进来再删行即可。空框等于内置清单，所以「保留 16 条」不会被误读成「覆盖成 0 条」。
 
+同一行的右下角还有**「完整判定规则 ↗」**，点开就是下面那份文件的网页版。链接地址由宿主下发，不是页面里写死的——文档若改名，改的是 `plugin/apply.js` 的 `TRIGGER_RULES_DOC` 一处，而且有一条单测会先失败（它断言那个路径在仓库里真实存在），不会让一个 404 悄悄发到用户手里。
+
 「规则生效了没有」可以直接查：`GET /health` 的 `trigger` 字段会给出 `{ mode, sites, source, injected, order }`，`source` 说明用的是内置清单还是你的清单。
 
 完整判定顺序、失败升级与禁止清单见仓库内 `docs/design/browser-trigger-rules.md`，为什么做成硬规则见 `docs/decisions/011-browser-trigger-hard-rules.md`。
@@ -254,7 +256,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | 分组 | 字段 | 保存后 |
 |---|---|---|
 | 行为 | `activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing` | 立即生效，不用重启 |
-| 后台联网规则 | `trigger.mode` → 立即；`trigger.sites`（多行框，可一键填入内置 17 条再删改） | `mode` 立即生效；只改 `sites` 才重载 |
+| 后台联网规则 | `trigger.mode` → 立即；`trigger.sites`（多行框，可一键填入内置 17 条再删改，右下角「完整判定规则 ↗」外链） | `mode` 立即生效；只改 `sites` 才重载 |
 | 写动作确认 | `approvals.mode` → 立即；`approvals.timeoutMs`、`approvals.sensitiveSites` | `mode` 立即生效；改另两项才重载 |
 | 页面弹窗 | `dialogs.mode` | 插件重新加载一次 |
 | 预算 | `limits.navigationTimeoutMs`、`limits.snapshotMaxChars`、`limits.evalMaxChars` | 插件重新加载一次（约 1–2 s，面板自动重连） |

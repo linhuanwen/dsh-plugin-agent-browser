@@ -25,7 +25,7 @@ import { createTools, feedbackSource, guardsSource, pageDownloadSource, snapshot
 import { createUsageMeter } from './usage.js'
 
 /** Bumped whenever the host half changes, so a reload can be told apart from a cache. */
-export const HOST_REV = 43
+export const HOST_REV = 44
 
 /**
  * Fields the settings page may edit, and whether saving one reloads the plugin.
@@ -240,7 +240,11 @@ export function createConfigChannel(ctx, config, settings, log = () => {}) {
   // also what an empty `trigger.sites` resolves to, and a user who wants to keep
   // 16 of those 17 entries should not have to retype them from the README.
   const builtin = Object.freeze({ 'trigger.sites': Object.freeze([...BUILTIN_TRIGGER_SITES]) })
-  const readState = () => ({ values: values(), fields: CONFIG_FIELDS, liveSubfields: VOLATILE_SUBFIELDS, builtin })
+  // Where the page should send someone who wants the reasoning, not the knob.
+  // Handed down from here for the same reason as `builtin`: a URL copied into
+  // `client.js` would keep pointing at a path this repository renamed.
+  const links = Object.freeze({ 'trigger.sites': TRIGGER_RULES_URL })
+  const readState = () => ({ values: values(), fields: CONFIG_FIELDS, liveSubfields: VOLATILE_SUBFIELDS, builtin, links })
   return {
     read: readState,
     /**
@@ -271,6 +275,20 @@ export function configChannelDiagnostics(ctx) {
     exit: typeof hmr?.executing?.exit === 'function',
   }
 }
+
+/**
+ * Where the full rule lives, for the one reader who wants the reasoning behind
+ * a checkbox (TICKET-074).
+ *
+ * The repository path is kept separate from the URL so a test can assert the
+ * file still exists: a link to a renamed document is a 404 that nobody notices
+ * until a user clicks it. `main` is the published branch, which is why this
+ * could only be added after the repository was actually pushed — before that
+ * every one of these URLs answered 404 to everyone who downloaded the plugin.
+ */
+export const DOCS_REPO = 'https://github.com/linhuanwen/dsh-plugin-agent-browser/blob/main'
+export const TRIGGER_RULES_DOC = 'docs/design/browser-trigger-rules.md'
+export const TRIGGER_RULES_URL = `${DOCS_REPO}/${TRIGGER_RULES_DOC}`
 
 /** Same-origin route the panel reads the bridge address and token from. */
 export const DISCOVERY_PATH = '/agent-browser/discovery'
