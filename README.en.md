@@ -31,14 +31,34 @@ The built-in `web_search` / `web_fetch` cover "anonymous, fast, read-only" text 
 
 Two screenshots from real runs. Both are jobs the fetch channel simply cannot do.
 
-<table>
+<div align="center">
+
+<table align="center">
 <tr>
-<td align="center" width="50%"><img src="docs/assets/case-ccgp-list.jpg" width="320" alt="A search result page on the Chinese government procurement site, keyword server, 167 notices" /><br /><sub><b>China government procurement</b><br />filter 167 notices by keyword and date,<br />then page through them into a table</sub></td>
-<td align="center" width="50%"><img src="docs/assets/case-baidu-earth.jpg" width="320" alt="Baidu Maps terrain layer around Hangzhou, showing mountains, rivers and highways" /><br /><sub><b>Baidu Maps terrain</b><br />switch to the terrain layer, zoom to the<br />target area, capture it as a reference</sub></td>
+<td align="center" width="50%"><img src="docs/assets/case-ccgp-list.jpg" width="320" alt="A search result page on a government platform, showing a batch of notices filtered by keyword and date" /><br /><sub><b>Government platform</b><br />filter a batch of notices by keyword and date,<br />then page through them into a table</sub></td>
+<td align="center" width="50%"><img src="docs/assets/case-baidu-earth.jpg" width="320" alt="A map's terrain layer, showing mountains, rivers and highways" /><br /><sub><b>Map terrain</b><br />switch to the terrain layer, zoom to the<br />target area, capture it as a reference</sub></td>
 </tr>
 </table>
 
+</div>
+
 What these have in common: **the page has to actually run before there is any content.** The notice list is fetched by JavaScript and rendered; the terrain tiles load on demand. `web_fetch` on either one returns an empty shell.
+
+## Two modes: background search / collaborative browsing
+
+In one conversation you may want it to quietly look things up; in another you want the page spread out in front of you while it works. Since 2.0 these are separate: **every conversation has its own switch**, and this is the first thing worth understanding — it decides which channel the agent takes by default, whether the panel opens, and whether the background site block still applies.
+
+| Mode | When to use it | What it does |
+|---|---|---|
+| **Background search** (default, `route`) | research, reading docs, fact-checking | Prefers `web_fetch` / `web_search`; opens the panel only when a page needs JS, a login, real interaction or a screenshot. Sites whose bare HTML is an empty shell (maps, shopping, 12306 and friends) go straight to the browser — **saving that one doomed `web_fetch`** |
+| **Collaborative browsing** (`watch`) | watching together, confirming step by step, taking over at will | Uses the browser whenever it can, keeps the panel open without stealing focus, and shows screenshots as results. The background site block stops applying, because trying a fetch first is now a reasonable choice rather than a wasted request |
+
+Two ways to switch, identical in effect:
+
+- **The button next to the conversation title** (`后台搜索` ⇄ `协作浏览`); switching to collaborative also opens the panel;
+- **Slash commands**: `/browse` for collaborative, `/browse off` back to background.
+
+State is per conversation, independent between them, and **not persisted** — a DSH restart returns everything to background search. It changes no tool table, no take-over state machine and no approval policy: only which prompt section is used, whether the background `web_fetch` block applies, and whether the panel competes for focus.
 
 ## Thirty-second start
 
@@ -69,22 +89,6 @@ You do not need to know any tool names. Just say what you want:
 > Open the government procurement site, search "server + last month", turn the first several results into a table, then take a full-page screenshot.
 
 It walks `browser_open` → `browser_snapshot` → clicking the search box by `ref`, clicking search, paging → `browser_screenshot` on its own. You can watch every step in the panel and take over whenever it gets stuck.
-
-## Two modes: background search / collaborative browsing
-
-In one conversation you may want it to quietly look things up; in another you want the page spread out in front of you while it works. Since 2.0 these are separate: **every conversation has its own switch**, and this is the first thing worth understanding — it decides which channel the agent takes by default, whether the panel opens, and whether the background site block still applies.
-
-| Mode | When to use it | What it does |
-|---|---|---|
-| **Background search** (default, `route`) | research, reading docs, fact-checking | Prefers `web_fetch` / `web_search`; opens the panel only when a page needs JS, a login, real interaction or a screenshot. Sites whose bare HTML is an empty shell (maps, shopping, 12306 and friends) go straight to the browser — **saving that one doomed `web_fetch`** |
-| **Collaborative browsing** (`watch`) | watching together, confirming step by step, taking over at will | Uses the browser whenever it can, keeps the panel open without stealing focus, and shows screenshots as results. The background site block stops applying, because trying a fetch first is now a reasonable choice rather than a wasted request |
-
-Two ways to switch, identical in effect:
-
-- **The button next to the conversation title** (`后台搜索` ⇄ `协作浏览`); switching to collaborative also opens the panel;
-- **Slash commands**: `/browse` for collaborative, `/browse off` back to background.
-
-State is per conversation, independent between them, and **not persisted** — a DSH restart returns everything to background search. It changes no tool table, no take-over state machine and no approval policy: only which prompt section is used, whether the background `web_fetch` block applies, and whether the panel competes for focus.
 
 ## What it does
 
