@@ -280,6 +280,56 @@ test('saving from the page succeeds and reports the outcome', async () => {
   assert.notEqual(note, undefined, 'a successful save must say so in the status line')
 })
 
+/**
+ * TICKET-073: the site list is edited one entry per line, with the built-in list
+ * offered as a starting point.
+ *
+ * Why it matters beyond convenience: `trigger.sites` replaces the whole built-in
+ * list, so the realistic edit is "keep 16 of the 17 and drop one". Before this
+ * the only way to do it was to retype all 17 from the README into a
+ * comma-separated box that also misreads `cn.bing.com/maps` as a typo. The
+ * built-in list therefore has to be reachable from the page itself, not from a
+ * GitHub URL that only resolves after a push.
+ */
+test('the site list is a multi-line editor with the built-in list one click away', async () => {
+  const BUILTIN = ['map.baidu.com', 'amap.com', 'cn.bing.com/maps', 'zhihu.com']
+  const config = {}
+  const settings = normalizeConfig(config)
+  const values = snapshotConfig(config, settings)
+  const { React, page } = await loadPage({ values, fields: CONFIG_FIELDS, builtin: { 'trigger.sites': BUILTIN } })
+  React.render(page.Component)
+  React.flush()
+  await settle()
+  await settle()
+  let tree = React.render(page.Component)
+
+  const area = find(tree, (node) => node.type === 'textarea')
+  assert.notEqual(area, null, 'trigger.sites must be a textarea, not a comma-separated input')
+  assert.equal(area.props.value, '', 'an empty list means "use the built-in list"')
+  assert.match(String(area.props.placeholder), /每行一个/, 'the placeholder must say one entry per line')
+
+  // Filling from the built-in list must go through the draft, so the ordinary
+  // save path picks it up - a button that only wrote the textarea would lose the
+  // edit on the next render.
+  const fill = find(tree, (node) => node.type === 'button' && typeof node.children === 'string' && node.children.includes('内置清单填进来'))
+  assert.notEqual(fill, null, 'the page must offer to seed the list from the built-in one')
+  fill.props.onClick()
+  tree = React.render(page.Component)
+  const filled = find(tree, (node) => node.type === 'textarea')
+  assert.equal(filled.props.value, BUILTIN.join('\n'), 'the draft must hold the entries one per line')
+
+  // And the list itself must be viewable, or "start from it" is a leap of faith.
+  const show = find(tree, (node) => node.type === 'button' && typeof node.children === 'string' && node.children.startsWith('查看内置清单'))
+  assert.notEqual(show, null, 'the page must be able to show the built-in list')
+  assert.match(show.children, /4 条/, 'the button says how many entries there are')
+  show.props.onClick()
+  tree = React.render(page.Component)
+  const listed = find(tree, (node) => node.type === 'div' && node.props?.style?.maxHeight === 160)
+  assert.notEqual(listed, null, 'the built-in list must render after clicking')
+  assert.deepEqual(listed.children.map((row) => row.children), BUILTIN)
+  assert.match(words(tree), /4 条，保存后整表替换/, 'the row must say how many entries are staged')
+})
+
 /** Every string a node tree renders, flattened. */
 function words(tree) {
   const out = []

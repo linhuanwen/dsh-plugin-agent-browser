@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 76
+    const CLIENT_REV = 77
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -4496,7 +4496,7 @@ window.__ModuleLoader__.load({
         hint: '后台模式下 `web_fetch` 打不开的站点清单：命中就直接改用浏览器，省掉一次注定失败的请求。保存后插件会重新加载一次。',
         fields: [
           { path: ['trigger', 'mode'], label: '规则强度', kind: 'select', options: [['hard', '硬规则（拒绝那次 web_fetch，并指路 browser_open）'], ['hint', '只写提示词，不拦'], ['off', '关（1.5.x 行为）']] },
-          { path: ['trigger', 'sites'], label: '必须开浏览器的站点', kind: 'list', hint: '留空 = 内置 17 条（地图 5、电商票务 8、大众点评、微博/小红书/知乎）。填了就整表替换，条目写 host 或 host/path。' },
+          { path: ['trigger', 'sites'], label: '必须开浏览器的站点', kind: 'list', multiline: true, placeholder: '每行一个，例如 map.baidu.com 或 cn.bing.com/maps', hint: '每行一条，写 host 或 host/path。留空 = 内置那 17 条（用下面的按钮可以查看，或把它们填进来再删改）。填了就整表替换。' },
         ],
       },
       {
@@ -4601,6 +4601,9 @@ window.__ModuleLoader__.load({
       costWarn: { color: '#b54708', fontSize: 12 },
       costBar: { height: 6, borderRadius: 3, background: 'rgba(127,127,127,0.2)', overflow: 'hidden', marginTop: 6 },
       costBarFill: { height: '100%', background: '#3370ff', borderRadius: 3 },
+      sites: { minWidth: 260, maxWidth: 320, minHeight: 96, padding: '5px 8px', borderRadius: 6, border: '1px solid rgba(127,127,127,0.4)', background: 'transparent', color: 'inherit', fontSize: 13, fontFamily: 'inherit', lineHeight: 1.5, resize: 'vertical' },
+      sitesTools: { display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap', marginTop: 2 },
+      sitesList: { maxHeight: 160, overflowY: 'auto', border: '1px solid rgba(127,127,127,0.26)', borderRadius: 6, padding: '6px 8px', marginTop: 4, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, lineHeight: 1.5 },
     }
 
     /** Thousands separators, because these numbers are read, not computed with. */
@@ -4723,6 +4726,16 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('')
       const [note, setNote] = React.useState('')
       const [busy, setBusy] = React.useState(false)
+      // Which "查看内置清单" panels are open, by dotted field path. Draft state on
+      // purpose: it is a view toggle, not a config value, so it must not dirty
+      // the form or survive a save.
+      const [openLists, setOpenLists] = React.useState(new Set())
+      const toggleList = (key) => setOpenLists((current) => {
+        const next = new Set(current)
+        if (next.has(key)) next.delete(key)
+        else next.add(key)
+        return next
+      })
 
       const load = React.useCallback(async () => {
         try {
@@ -4867,16 +4880,48 @@ window.__ModuleLoader__.load({
           })
         }
         if (field.kind === 'list') {
-          return h('input', {
-            type: 'text',
-            style: SET_S.input,
-            placeholder: '逗号分隔',
-            value: Array.isArray(value) ? value.join(', ') : '',
-            onChange: (event) => {
-              const items = event.target.value.split(',').map((item) => item.trim()).filter((item) => item !== '')
-              set(field.path, field.transform === undefined ? items : items.map(field.transform))
-            },
-          })
+          const items = Array.isArray(value) ? value : []
+          const write = (next) => set(field.path, field.transform === undefined ? next : next.map(field.transform))
+          if (field.multiline !== true) {
+            return h('input', {
+              type: 'text',
+              style: SET_S.input,
+              placeholder: '逗号分隔',
+              value: items.join(', '),
+              onChange: (event) => write(event.target.value.split(',').map((item) => item.trim()).filter((item) => item !== '')),
+            })
+          }
+          // TICKET-073: one entry per line. A comma-separated single-line box is
+          // unusable for hosts ("cn.bing.com/maps" reads like a typo) and gives
+          // nowhere to put a comment about why an entry is there.
+          const suggested = doc?.builtin?.[field.path.join('.')] ?? []
+          const shown = openLists.has(field.path.join('.'))
+          return h('div', { style: { display: 'flex', flexDirection: 'column' } },
+            h('textarea', {
+              style: SET_S.sites,
+              rows: 5,
+              spellCheck: false,
+              placeholder: field.placeholder ?? '每行一个，例如 map.baidu.com',
+              value: items.join('\n'),
+              onChange: (event) => write(event.target.value.split('\n').map((line) => line.trim()).filter((line) => line !== '')),
+            }),
+            h('div', { style: SET_S.sitesTools },
+              suggested.length === 0 ? null : h('button', {
+                type: 'button',
+                style: SET_S.link,
+                onClick: () => toggleList(field.path.join('.')),
+              }, shown ? '收起内置清单' : `查看内置清单（${suggested.length} 条）`),
+              suggested.length === 0 ? null : h('button', {
+                type: 'button',
+                style: SET_S.link,
+                onClick: () => write([...suggested]),
+              }, items.length === 0 ? '把内置清单填进来当起点' : '用内置清单覆盖'),
+              items.length === 0
+                ? h('span', { style: SET_S.fieldHint }, '空 = 用内置清单')
+                : h('span', { style: SET_S.fieldHint }, `${items.length} 条，保存后整表替换`)),
+            shown && suggested.length > 0
+              ? h('div', { style: SET_S.sitesList }, suggested.map((entry) => h('div', { key: entry }, entry)))
+              : null)
         }
         return h('input', {
           type: 'text',

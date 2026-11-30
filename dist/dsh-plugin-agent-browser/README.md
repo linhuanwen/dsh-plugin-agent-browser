@@ -107,7 +107,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | `claimBrowserUse` | boolean | `true` | 即时 | 占用宿主的 `browserUse` 互斥槽，避免第二个浏览器提供者同时驱动页面；宿主没有该接缝时自动降级 |
 | `routing` | `off` \| `auto` \| `on` | `off` | 即时 | 往 Agent 的系统提示词里加一段"什么时候该用本插件"的分流说明。**由人决定开不开**：默认 `off` 什么都不加；`auto` 只在检测到**另一套浏览器工具**（`pilot_*` 或面板版 `browser_navigate` 等）时才加；`on` 总是加。见下文「和别的浏览器工具共存」 |
 | `trigger.mode` | `hard` \| `hint` \| `off` | `hard` | 即时 | 后台联网的规则。`hard` = 往提示词写判定规则，并且当模型对清单内站点调用内置的 `web_fetch` 时**在宿主侧拒绝**（请求不会发出），错误里指明改用 `browser_open`；`hint` = 只写规则不拦；`off` = 1.5.x 行为。见下文「后台联网：什么时候必须开浏览器」 |
-| `trigger.sites` | 字符串数组 | `[]` | 改后重载 | 必须直接开浏览器的站点。空 = 内置 17 条（实测裸 HTTP 拿不到正文的站）；**非空即整表替换**（想删掉某一条就把剩下的全写进来）。条目写 `host` 或 `host/path`，裸主机名同时覆盖其子域 |
+| `trigger.sites` | 字符串数组 | `[]` | 改后重载 | 必须直接开浏览器的站点。空 = 内置 17 条（实测裸 HTTP 拿不到正文的站）；**非空即整表替换**（想删掉某一条就把剩下的全写进来，设置页里可一键填入内置清单再删行）。条目写 `host` 或 `host/path`，裸主机名同时覆盖其子域 |
 | `bridge.port` | 整数 ≥ 0 | `0` | 改后重载 | 面板通道端口；`0` = 系统分配（推荐，双实例不冲突）。一般不需要改 |
 | `bridge.requestTimeoutMs` | 整数 ≥ 1 | `20000` | 改后重载 | 单条命令的默认超时 |
 | `limits.navigationTimeoutMs` | 整数 ≥ 1 | `45000` | 改后重载 | `browser_open` 等待页面加载的上限 |
@@ -217,6 +217,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 `trigger.sites` 为空时用内置 **17 条**（地图 5：百度/高德/腾讯/必应地图/天地图；电商票务 8：12306/1688/拼多多/抖音/飞猪/网易严选/唯品会/闲鱼；验证墙 1：大众点评；登录墙 3：微博/小红书/知乎）。**非空即整表替换**——例如只想保留地图和登录墙，就把那 8 条写进去。条目写 `host` 或 `host/path`，裸主机名同时覆盖子域，路径前缀按段对齐（`cn.bing.com/maps` 不会误伤 `/mapsearch`）。
 
+改这份清单不必手敲：设置页里这一栏是**每行一条的多行框**，旁边有「查看内置清单（17 条）」和「把内置清单填进来当起点」两个按钮——想删掉其中一条、或只留地图和登录墙，先把它填进来再删行即可。空框等于内置清单，所以「保留 16 条」不会被误读成「覆盖成 0 条」。
+
 「规则生效了没有」可以直接查：`GET /health` 的 `trigger` 字段会给出 `{ mode, sites, source, injected, order }`，`source` 说明用的是内置清单还是你的清单。
 
 完整判定顺序、失败升级与禁止清单见仓库内 `docs/design/browser-trigger-rules.md`，为什么做成硬规则见 `docs/decisions/011-browser-trigger-hard-rules.md`。
@@ -252,7 +254,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | 分组 | 字段 | 保存后 |
 |---|---|---|
 | 行为 | `activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing` | 立即生效，不用重启 |
-| 后台联网规则 | `trigger.mode` → 立即；`trigger.sites` | `mode` 立即生效；只改 `sites` 才重载 |
+| 后台联网规则 | `trigger.mode` → 立即；`trigger.sites`（多行框，可一键填入内置 17 条再删改） | `mode` 立即生效；只改 `sites` 才重载 |
 | 写动作确认 | `approvals.mode` → 立即；`approvals.timeoutMs`、`approvals.sensitiveSites` | `mode` 立即生效；改另两项才重载 |
 | 页面弹窗 | `dialogs.mode` | 插件重新加载一次 |
 | 预算 | `limits.navigationTimeoutMs`、`limits.snapshotMaxChars`、`limits.evalMaxChars` | 插件重新加载一次（约 1–2 s，面板自动重连） |

@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { Bridge, BRIDGE_PREFIX } from '../bridge.js'
 import { CONFIG_FIELDS, createConfigChannel, restartKeysFor, snapshotConfig } from '../apply.js'
 import { normalizeConfig } from '../config.js'
+import { BUILTIN_TRIGGER_SITES } from '../trigger.js'
 
 /** A bridge whose config channel is the one under test. */
 function bridgeWith(config) {
@@ -223,6 +224,39 @@ test('the config channel reports which subfields apply live', async () => {
     assert.equal(body.fields.trigger, 'field', 'a mixed group is not a plain restart')
     assert.equal(body.fields.limits, 'restart')
     assert.equal(body.fields.routing, 'volatile')
+  } finally {
+    await bridge.close()
+  }
+})
+
+/**
+ * TICKET-073: the built-in trigger list is suggested by the host, not hardcoded
+ * in the page.
+ *
+ * The page needs it to offer "start from the built-in list", and copying it into
+ * `client.js` would let the suggestion drift from the list the guard actually
+ * enforces - the failure mode being a user who keeps an entry the plugin no
+ * longer ships, or loses one it still does. `builtin` is deliberately not part
+ * of `fields`: it is not configuration and must not be saved or validated.
+ */
+test('GET /config carries the built-in trigger list without making it a field', async () => {
+  const config = {}
+  const channel = createConfigChannel(fakeCtx(fakeEditor()), config, normalizeConfig(config))
+  const bridge = bridgeWith(channel)
+  const { base, auth } = await start(bridge)
+  try {
+    const body = await (await fetch(`${base}/config`, { headers: auth })).json()
+    assert.deepEqual(body.builtin['trigger.sites'], BUILTIN_TRIGGER_SITES, 'the page must be told the real built-in list')
+    assert.equal(body.builtin['trigger.sites'].length, 17)
+    assert.equal('builtin' in body.fields, false, 'a suggestion is not a config field')
+    // A write answers the same suggestion bag, so the button keeps working after
+    // a save that reloads the plugin.
+    const saved = await fetch(`${base}/config`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ patch: { routing: 'on' } }),
+    })
+    assert.deepEqual((await saved.json()).builtin['trigger.sites'], BUILTIN_TRIGGER_SITES)
   } finally {
     await bridge.close()
   }

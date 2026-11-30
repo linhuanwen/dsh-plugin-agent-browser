@@ -20,12 +20,12 @@ import { DEFAULT_ROUTING } from './config.js'
 import { ERROR_CODES, HARNESS_ERROR_BASE } from './errors.js'
 import { createPolicy } from './policy.js'
 import { StaticSites } from './static.js'
-import { DEFAULT_TRIGGER_MODE, decideFetch, TRIGGER_RETRY_LIMIT, triggerState, triggerText } from './trigger.js'
+import { DEFAULT_TRIGGER_MODE, BUILTIN_TRIGGER_SITES, decideFetch, TRIGGER_RETRY_LIMIT, triggerState, triggerText } from './trigger.js'
 import { createTools, feedbackSource, guardsSource, pageDownloadSource, snapshotSource } from './tools.js'
 import { createUsageMeter } from './usage.js'
 
 /** Bumped whenever the host half changes, so a reload can be told apart from a cache. */
-export const HOST_REV = 42
+export const HOST_REV = 43
 
 /**
  * Fields the settings page may edit, and whether saving one reloads the plugin.
@@ -235,8 +235,14 @@ export function createConfigChannel(ctx, config, settings, log = () => {}) {
   // is unchanged and the failure still surfaces to the page.
   const hmr = typeof ctx?.get === 'function' ? ctx.get('hmr') : undefined
   const exit = typeof hmr?.executing?.exit === 'function' ? (run) => hmr.executing.exit(run) : (run) => run()
+  // Suggested values the page offers as a starting point, keyed by dotted field
+  // path. They are not config and never saved: the built-in trigger list is
+  // also what an empty `trigger.sites` resolves to, and a user who wants to keep
+  // 16 of those 17 entries should not have to retype them from the README.
+  const builtin = Object.freeze({ 'trigger.sites': Object.freeze([...BUILTIN_TRIGGER_SITES]) })
+  const readState = () => ({ values: values(), fields: CONFIG_FIELDS, liveSubfields: VOLATILE_SUBFIELDS, builtin })
   return {
-    read: () => ({ values: values(), fields: CONFIG_FIELDS, liveSubfields: VOLATILE_SUBFIELDS }),
+    read: readState,
     /**
      * @param {object} patch - shallow patch of top-level fields; the editor
      *   replaces whole groups, so a nested change resends that group.
@@ -252,7 +258,7 @@ export function createConfigChannel(ctx, config, settings, log = () => {}) {
       const restart = restarting.length > 0
       await exit(() => editor.edit(entry, (current) => ({ ...current, ...patch })))
       log(`config saved from the settings page: ${Object.keys(patch).join(', ')}${restart ? ` (restart: ${restarting.join(', ')})` : ''}`)
-      return { values: values(), fields: CONFIG_FIELDS, liveSubfields: VOLATILE_SUBFIELDS, restart, restarting }
+      return { ...readState(), restart, restarting }
     },
   }
 }

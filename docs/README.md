@@ -75,7 +75,7 @@
 | [2026-11-29-iframe-direct-probe.md](research/2026-11-29-iframe-direct-probe.md) | iframe 直连探针：同源帧为何可以（`contentDocument` 在页面侧可读）、跨域帧为何不行（同源策略 + `<webview>` 只作用主框架 + 宿主只暴露 acquire/release/bind），以及向上游要 `webContents.mainFrame.frames` 探针的建议 |
 | [2026-11-24-browser-automation-competitive-report.md](research/2026-11-24-browser-automation-competitive-report.md) | 5 个同类项目（BrowserSkill / browserpaw / browser-mcp / browser-automation / dsh-browser-cdp）的横评，与我们护城河和短板的对照，P0–P2 建议与两周清单 |
 
-## tickets/ —— 72 张工单
+## tickets/ —— 73 张工单
 
 按时间编号，每张记录一个失败模式、根因与验收证据。分段索引（逐张状态见 `PROGRESS.md` 的能力台账）：
 
@@ -92,6 +92,7 @@
 | 070 | [070-browse-mode-switch.md](tickets/070-browse-mode-switch.md) | 会话级「协作浏览 / 后台搜索」开关：宿主侧模式表、两段互斥提示词、`/browse`、会话头部按钮、人一碰就让位 |
 | 071 | [071-settings-coverage.md](tickets/071-settings-coverage.md) | 设置页补齐到全部 11 组配置：混合组的即时/重载按子字段判定、保存后清面板缓存、`bridge` 明确不暴露 |
 | 072 | [072-token-accounting.md](tickets/072-token-accounting.md) | 把「这个插件花了多少 token」按三个口径算给用户看：固定在场 / 调用产出 / 整步参考，搜索接口内部消耗如实标「未统计」 |
+| 073 | [073-site-list-editing.md](tickets/073-site-list-editing.md) | 让「必须开浏览器的站点」在设置页里可改：宿主下发内置 17 条、多行编辑、可一键填入再删改 |
 
 ## release/ —— 上线与发布
 
@@ -104,6 +105,7 @@
 | [release-notes-2.0.md](release/release-notes-2.0.md) | **2.0.0 发布说明**：后台浏览器触发硬规则（`trigger`）+ 会话级联网形态开关（`route`/`watch`）、行为变化、边界与回滚 |
 | [release-notes-2.1.md](release/release-notes-2.1.md) | **2.1.0 发布说明**：设置页补齐到 11 组、混合组按子字段判定「即时/重载」、保存后清面板缓存、`bridge` 有意不暴露 |
 | [release-notes-2.2.md](release/release-notes-2.2.md) | **2.2.0 发布说明**：设置页新增「花费」区块，按三个口径分别报固定在场、调用产出与整步参考用量 |
+| [release-notes-2.3.md](release/release-notes-2.3.md) | **2.3.0 发布说明**：站点清单改成设置页里的多行编辑，内置 17 条可查看、可一键填入再删改 |
 | [1.5-final-report.md](release/1.5-final-report.md) | **1.5 线结项报告**：能力矩阵（20 工具/21 错误码/26 配置/521 例）、边界与已知风险（含 R1 帧点击）、证据索引、版本产物表、全线回归结果与下一步建议 |
 | [g3-ptc-prompt.md](release/g3-ptc-prompt.md) / [g3-ptc-result.md](release/g3-ptc-result.md) | G3 PTC 冒烟门的提示词与执行结果 |
 | [profile-install-baseline.txt](release/profile-install-baseline.txt) | 装机事故前的依赖基线快照 |
