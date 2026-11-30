@@ -67,9 +67,29 @@ return { read: readState, write: async (patch) => ({ ...readState(), restart, re
 
 全量：**584 例 / 584 通过**（53 个测试文件）。
 
-### 4.2 真机
+### 4.2 装机副本的无头渲染
 
-设置 → 浏览器面板 → 后台联网规则：这一栏是多行框，点「查看内置清单（17 条）」能逐条看到，点「把内置清单填进来当起点」后框里出现 17 行，删掉一行保存即整表替换为 16 条。
+界面项照例没法由 agent 在面板里点（面板隐藏时 `browser_eval` 报 `approval_required`、桥的 token 每进程随机且只经 discovery 下发给面板）。退一步做了一件比单测更硬的事：**把 profile 里真正装着的 `client.js`（2.3.0）** 用与单测同样的极简 React 替身跑起来，喂一份 discovery/`/config`/`/usage` 的假响应，然后读它渲染出来的节点树。`audit` 说 `plugin/` 与 `dist/` 逐字节一致，但那是断言；这个是测量。
+
+结果：
+
+```text
+settingsLabel        浏览器面板
+textarea             1
+showsBuiltinCount    true      （「查看内置清单（3 条）」，用的是喂进去的 3 条 stub 清单）
+offersSeed           true      （「把内置清单填进来当起点」）
+saysEmptyMeansBuiltin true
+groups               行为 / 后台联网规则 / 写动作确认 / 页面弹窗 / 预算 / 下载 /
+                     搜索兜底 / 会话白名单 / 可见反馈 / 多标签与取消 / 本地文件服务
+```
+
+11 组齐全、`trigger.sites` 是 `textarea`、两个按钮都在，且按钮上的条数来自宿主下发而不是页面常量——这三条合起来说明装进去的字节确实是新行为。
+
+同一支探针里 `spendSection` 为 `false`，原因是「花费」区块读的是 `/usage`，而这份探针的渲染轮次只够 `/config` 落地，不是 2.2.0 的回归（`CostSection` 由 `settings-coverage.test.mjs` 的 `the spend section explains the three figures and the gap` 单独钉住）。
+
+顺手记一个探针自身的坑：假 React 必须**只用一份** hook 单元（模块与渲染共用），否则组件的 `useState` 与渲染器的索引各走一套，页面永远停在「正在读取配置…」；假 `setTimeout` 也不能同步回调，页面的轮询会从回调里重新排期，一同步就是死循环。
+
+真机仍待人在面板里看一眼（见 §6 最后一条）。
 
 ## 5. 不做
 
@@ -88,5 +108,6 @@ return { read: readState, write: async (patch) => ({ ...readState(), restart, re
 - [x] 行内状态显示「空 = 用内置清单」或「N 条，保存后整表替换」
 - [x] `HOST_REV` 42→43、`CLIENT_REV` 76→77
 - [x] 单测 2 例，全量 584/584
+- [x] 装机副本无头渲染：`textarea` 1 个、两个按钮都在、11 组齐全（见 §4.2）
 - [x] 用户 README 三处（字段表、后台联网小节、设置页分组表）同步
 - [ ] 真机：在设置页看到多行框、能查看并一键填入内置 17 条（待装机确认）
