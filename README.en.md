@@ -70,6 +70,22 @@ You do not need to know any tool names. Just say what you want:
 
 It walks `browser_open` → `browser_snapshot` → clicking the search box by `ref`, clicking search, paging → `browser_screenshot` on its own. You can watch every step in the panel and take over whenever it gets stuck.
 
+## Two modes: background search / collaborative browsing
+
+In one conversation you may want it to quietly look things up; in another you want the page spread out in front of you while it works. Since 2.0 these are separate: **every conversation has its own switch**, and this is the first thing worth understanding — it decides which channel the agent takes by default, whether the panel opens, and whether the background site block still applies.
+
+| Mode | When to use it | What it does |
+|---|---|---|
+| **Background search** (default, `route`) | research, reading docs, fact-checking | Prefers `web_fetch` / `web_search`; opens the panel only when a page needs JS, a login, real interaction or a screenshot. Sites whose bare HTML is an empty shell (maps, shopping, 12306 and friends) go straight to the browser — **saving that one doomed `web_fetch`** |
+| **Collaborative browsing** (`watch`) | watching together, confirming step by step, taking over at will | Uses the browser whenever it can, keeps the panel open without stealing focus, and shows screenshots as results. The background site block stops applying, because trying a fetch first is now a reasonable choice rather than a wasted request |
+
+Two ways to switch, identical in effect:
+
+- **The button next to the conversation title** (`后台搜索` ⇄ `协作浏览`); switching to collaborative also opens the panel;
+- **Slash commands**: `/browse` for collaborative, `/browse off` back to background.
+
+State is per conversation, independent between them, and **not persisted** — a DSH restart returns everything to background search. It changes no tool table, no take-over state machine and no approval policy: only which prompt section is used, whether the background `web_fetch` block applies, and whether the panel competes for focus.
+
 ## What it does
 
 | Capability | In concrete terms |
@@ -82,17 +98,6 @@ It walks `browser_open` → `browser_snapshot` → clicking the search box by `r
 | **Evidence on disk** | Screenshots stitch the full page by default; downloads land on disk. Both carry size, byte count and sha256, ready to attach to a report |
 | **Failures keep the scene intact** | A failed navigation falls back to the previous page and reports the specific cause (`nav_dns`, `nav_cert`, `nav_blocked`, …). An error page never yields an empty tree pretending to be success |
 | **Engineered underneath** | Dynamic port plus a per-process token, 21 stable error codes, cancellation, policy seams, 587 unit tests |
-
-## Two modes: background search / collaborative browsing
-
-In one conversation you may want it to quietly look things up; in another you want the page spread out in front of you while it works. Since 2.0 these are separate: **every conversation has its own switch.**
-
-| Mode | When to use it | What it does |
-|---|---|---|
-| **Background search** (default, `route`) | research, reading docs, fact-checking | Prefers `web_fetch` / `web_search`; opens the panel only when a page needs JS, a login, real interaction or a screenshot. Sites whose bare HTML is an empty shell (maps, shopping, 12306 and friends) go straight to the browser — **saving that one doomed `web_fetch`** |
-| **Collaborative browsing** (`watch`) | watching together, confirming step by step, taking over at will | Uses the browser whenever it can, keeps the panel open without stealing focus, and shows screenshots as results. The background site block stops applying, because trying a fetch first is now a reasonable choice rather than a wasted request |
-
-Two ways to switch, identical in effect: the button next to the conversation title (`后台搜索` ⇄ `协作浏览`; switching to collaborative also opens the panel), or the slash command `/browse` (collaborative) and `/browse off` (back to background). State is per conversation; **it is not persisted** and everything returns to background search after a restart.
 
 ## When the panel is the right tool
 
