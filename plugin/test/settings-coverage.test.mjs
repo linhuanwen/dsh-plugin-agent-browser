@@ -52,6 +52,11 @@ function createReact() {
       index = 0
       return Component({})
     },
+    /** Render one nested component with its own props and a fresh hook index. */
+    renderWith(Component, props) {
+      index = 0
+      return Component(props ?? {})
+    },
     /** Run the effects queued by the last render, once. */
     flush() {
       const queued = effects.splice(0)
@@ -83,6 +88,34 @@ async function loadPage(config) {
       const target = String(url)
       if (target.startsWith('/agent-browser/discovery') || target.includes('/agent-browser/discovery')) {
         return json({ ok: true, mark: 'dsh-plugin-agent-browser/1', port: 4321, token: 'test-token', origin: 'http://127.0.0.1:4321' })
+      }
+      if (target.includes('/usage')) {
+        return json({
+          ok: true,
+          mark: 'dsh-plugin-agent-browser/1',
+          since: 'host-start',
+          events: 120,
+          dropped: 3,
+          sessions: 1,
+          total: {
+            steps: 40,
+            calls: { browser: 7, web: 2 },
+            chars: { browser: 500, web: 900 },
+            usage: { browser: { fresh: 1000, cacheRead: 20, cacheWrite: 0, output: 30, steps: 7 }, web: {}, both: {} },
+          },
+          schema: {
+            tools: 20,
+            chars: 32637,
+            requests: 40,
+            charsSent: 1305480,
+            byTool: [
+              { name: 'browser_open', chars: 4000 },
+              { name: 'browser_snapshot', chars: 3600 },
+              { name: 'browser_click', chars: 2000 },
+            ],
+          },
+          rows: [{ id: 'session-abcdef123456', steps: 40, calls: { browser: 7, web: 2 }, chars: { browser: 500, web: 900 }, maxChars: {}, usage: {}, at: 1 }],
+        })
       }
       if (target.includes('/config')) {
         return json({ ok: true, mark: 'dsh-plugin-agent-browser/1', ...config })
@@ -245,4 +278,56 @@ test('saving from the page succeeds and reports the outcome', async () => {
   assert.equal(errorLine, null, `saving reported an error: ${errorLine === null ? '' : JSON.stringify(errorLine.children)}`)
   const note = find(tree, (node) => node.type === 'span' && typeof node.children === 'string' && node.children.startsWith('已保存'))
   assert.notEqual(note, undefined, 'a successful save must say so in the status line')
+})
+
+/** Every string a node tree renders, flattened. */
+function words(tree) {
+  const out = []
+  const walk = (node) => {
+    if (node === null || node === undefined || node === false) return
+    if (typeof node === 'string') { out.push(node); return }
+    if (typeof node === 'number') { out.push(String(node)); return }
+    if (Array.isArray(node)) { for (const item of node) walk(item); return }
+    if (typeof node !== 'object') return
+    walk(node.children)
+  }
+  walk(tree)
+  return out.join(' ')
+}
+
+/**
+ * TICKET-072: the spend section reads `/usage` and says what each figure means.
+ *
+ * The point of the copy is that the three numbers are *not* interchangeable, so
+ * the test pins the words that stop a user from adding them up and from
+ * expecting the search API's own model call to be in there.
+ */
+test('the spend section explains the three figures and the gap', async () => {
+  const config = {}
+  const settings = normalizeConfig(config)
+  const values = snapshotConfig(config, settings)
+  const { React, page } = await loadPage({ values, fields: CONFIG_FIELDS })
+  React.render(page.Component)
+  React.flush()
+  await settle()
+  await settle()
+  const tree = React.render(page.Component)
+  // The page renders `h(CostSection, ...)`, which a one-level fake React leaves
+  // as an unexpanded element; expand it by hand, then let its own effect run.
+  const section = find(tree, (node) => typeof node.type === 'function' && node.type.name === 'CostSection')
+  assert.notEqual(section, null, 'the page must render the spend section')
+  React.renderWith(section.type, section.props)
+  React.flush()
+  await settle()
+  await settle()
+  const text = words(React.renderWith(section.type, section.props))
+  assert.ok(text.includes('花费'), 'the section must be titled 花费')
+  assert.ok(text.includes('固定在场'), 'figure 1 is missing')
+  assert.ok(text.includes('调用产出'), 'figure 2 is missing')
+  assert.ok(text.includes('整步用量（参考）'), 'figure 3 is missing')
+  assert.ok(text.includes('未统计'), 'the search API gap must be stated, not silently omitted')
+  assert.ok(text.includes('本进程启动以来'), 'the readout must say what window it covers')
+  // The measurement from the fetch stand-in has to reach the page, or the
+  // section would be a static paragraph pretending to be a statistic.
+  assert.ok(text.includes('20 个工具'), `the tool count did not render: ${text.slice(0, 200)}`)
 })

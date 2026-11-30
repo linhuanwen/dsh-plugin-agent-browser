@@ -244,3 +244,52 @@ test('restartKeysFor names only the keys that need the plugin rebuilt', () => {
     'one reload covers both when only the non-live half changed the outcome',
   )
 })
+
+/**
+ * TICKET-072: the spend readout's channel.
+ *
+ * Two claims are worth pinning: the route answers even when no meter was handed
+ * in (an older host must not leave the page with a broken section), and it
+ * fails visibly rather than silently when the meter throws.
+ */
+test('GET /usage answers an empty ledger when no meter was handed in', async () => {
+  const bridge = bridgeWith(null)
+  const { base, auth } = await start(bridge)
+  try {
+    const response = await fetch(`${base}/usage`, { headers: auth })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.ok, true)
+    assert.equal(body.mark, 'dsh-plugin-agent-browser/1')
+    assert.equal(body.since, 'host-start')
+    assert.deepEqual(body.rows, [])
+    assert.equal(body.schema.tools, 0)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('GET /usage serves the meter snapshot, and a throwing meter is a 500', async () => {
+  const bridge = bridgeWith(null)
+  bridge.setUsageReader(() => ({
+    since: 'host-start',
+    events: 3,
+    dropped: 0,
+    sessions: 1,
+    total: { steps: 2, calls: { browser: 1, web: 0 }, chars: { browser: 9, web: 0 }, usage: { browser: {}, web: {}, both: {} } },
+    schema: { tools: 20, chars: 100, requests: 2, charsSent: 200, byTool: [] },
+    rows: [{ id: 's1' }],
+  }))
+  const { base, auth } = await start(bridge)
+  try {
+    const body = await (await fetch(`${base}/usage`, { headers: auth })).json()
+    assert.equal(body.rows.length, 1)
+    assert.equal(body.schema.tools, 20)
+    bridge.setUsageReader(() => { throw new Error('meter exploded') })
+    const failed = await fetch(`${base}/usage`, { headers: auth })
+    assert.equal(failed.status, 500)
+    assert.match((await failed.json()).error, /meter exploded/)
+  } finally {
+    await bridge.close()
+  }
+})

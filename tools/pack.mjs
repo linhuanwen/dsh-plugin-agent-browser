@@ -34,6 +34,7 @@ const COPY = [
   'config.js',
   'activation.js',
   'trigger.js',
+  'usage.js',
   'browse.js',
   'bridge.js',
   'tools.js',

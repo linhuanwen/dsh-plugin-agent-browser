@@ -216,6 +216,12 @@ export class Bridge {
    */
   #timeline = null
   /**
+   * TICKET-072: the usage meter's snapshot reader, or null when `apply` did not
+   * hand one in (bare test bridges). Read through `GET /usage`.
+   * @type {(() => object) | null}
+   */
+  #usage = null
+  /**
    * The settings page's read/write path, when the host can edit the row.
    *
    * The bridge only transports it: `read()` answers the resolved config and the
@@ -331,6 +337,17 @@ export class Bridge {
     this.#timeline = timeline !== undefined && timeline !== null && typeof timeline.list === 'function'
       ? timeline
       : null
+  }
+
+  /**
+   * Hand the bridge the reader that answers "what did this plugin cost?".
+   *
+   * TICKET-072. Optional for the same reason as `setTimeline`: a bare bridge
+   * must answer `GET /usage` with an empty ledger instead of failing the page.
+   * @param {(() => object) | null} reader - returns a snapshot.
+   */
+  setUsageReader(reader) {
+    this.#usage = typeof reader === 'function' ? reader : null
   }
 
   /**
@@ -1134,6 +1151,34 @@ export class Bridge {
           failedOnly,
         })
         send(res, 200, { ok: true, mark: BRIDGE_MARK, total: this.#timeline.size, entries })
+      } catch (error) {
+        send(res, 500, { ok: false, mark: BRIDGE_MARK, error: String(error?.message ?? error) })
+      }
+      return
+    }
+
+    // TICKET-072: what the browser tools cost this process. A read-only view of
+    // the meter `apply` handed in; with no meter the answer is an empty ledger
+    // so an old panel cannot break the settings page. Three families are
+    // reported apart on purpose (fixed schema, injected output, step usage as a
+    // reference) — merging them would overstate the plugin's share.
+    if (route === '/usage' && req.method === 'GET') {
+      if (this.#usage === null) {
+        send(res, 200, {
+          ok: true,
+          mark: BRIDGE_MARK,
+          since: 'host-start',
+          events: 0,
+          dropped: 0,
+          sessions: 0,
+          total: { steps: 0, calls: {}, chars: {}, usage: {} },
+          schema: { tools: 0, chars: 0, requests: 0, charsSent: 0, byTool: [] },
+          rows: [],
+        })
+        return
+      }
+      try {
+        send(res, 200, { ok: true, mark: BRIDGE_MARK, ...this.#usage() })
       } catch (error) {
         send(res, 500, { ok: false, mark: BRIDGE_MARK, error: String(error?.message ?? error) })
       }

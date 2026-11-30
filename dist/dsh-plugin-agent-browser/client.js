@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 75
+    const CLIENT_REV = 76
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -4592,6 +4592,127 @@ window.__ModuleLoader__.load({
       link: { padding: '4px 6px', border: 'none', background: 'transparent', color: '#3370ff', fontSize: 13, cursor: 'pointer' },
       note: { opacity: 0.7 },
       error: { color: '#d92d20', whiteSpace: 'pre-wrap', marginTop: 8 },
+      costGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 8 },
+      costCard: { border: '1px solid rgba(127,127,127,0.26)', borderRadius: 8, padding: '8px 10px' },
+      costHead: { fontWeight: 600, marginBottom: 2 },
+      costValue: { fontSize: 15, fontVariantNumeric: 'tabular-nums' },
+      costHint: { opacity: 0.7, fontSize: 12 },
+      costFoot: { display: 'flex', gap: 10, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' },
+      costWarn: { color: '#b54708', fontSize: 12 },
+      costBar: { height: 6, borderRadius: 3, background: 'rgba(127,127,127,0.2)', overflow: 'hidden', marginTop: 6 },
+      costBarFill: { height: '100%', background: '#3370ff', borderRadius: 3 },
+    }
+
+    /** Thousands separators, because these numbers are read, not computed with. */
+    function count(value) {
+      const number = Number(value)
+      if (!Number.isFinite(number)) return '0'
+      return Math.round(number).toLocaleString('en-US')
+    }
+
+    /** A token count that also says how big it is: `12,345 ≈ 3.4k`. */
+    function tokens(chars) {
+      const estimated = Math.round((Number(chars) || 0) / 3.6)
+      if (estimated < 1000) return count(estimated)
+      return `${count(estimated)}（约 ${(estimated / 1000).toFixed(1)}k）`
+    }
+
+    /**
+     * What this plugin costs, measured rather than guessed (TICKET-072).
+     *
+     * Three figures, each labelled with what it is and is not:
+     *
+     * 1. **固定在场** — the 20 tool descriptions ride on every request. This is
+     *    the cost someone who "barely used the browser" pays, and the reason it
+     *    is shown first is that it is usually the largest of the three.
+     * 2. **调用产出** — the text tools put into the context. Counted once here;
+     *    the card says out loud that every later step re-reads it.
+     * 3. **整步用量（参考）** — the provider's own billing for steps that called
+     *    these tools. It covers the whole prompt, so it is a reference, not the
+     *    plugin's share.
+     *
+     * Two things are deliberately *not* shown as numbers: the search API's own
+     * internal model call (the host drops its usage — inventing a figure would
+     * be worse than saying "not counted"), and anything from before this host
+     * process started (the meter subscribes to live appends only).
+     */
+    function CostSection(props) {
+      const read = props?.read
+      const [usage, setUsage] = React.useState(null)
+      const [error, setError] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+
+      const load = React.useCallback(async () => {
+        if (typeof read !== 'function') return
+        setBusy(true)
+        try {
+          const data = await read()
+          setUsage(data ?? null)
+          setError('')
+        } catch (failure) {
+          setError(String(failure?.message ?? failure))
+        } finally {
+          setBusy(false)
+        }
+      }, [read])
+
+      React.useEffect(() => { void load() }, [load])
+
+      if (error !== '') {
+        return h('section', { style: SET_S.group },
+          h('div', { style: SET_S.groupTitle }, '花费'),
+          h('div', { style: SET_S.error }, `读不到用量：${error}`),
+          h('button', { type: 'button', style: SET_S.link, onClick: () => void load() }, '重试'))
+      }
+      if (usage === null) {
+        return h('section', { style: SET_S.group },
+          h('div', { style: SET_S.groupTitle }, '花费'),
+          h('div', { style: SET_S.groupHint }, '正在统计…'))
+      }
+
+      const schema = usage.schema ?? {}
+      const total = usage.total ?? {}
+      const calls = total.calls ?? {}
+      const chars = total.chars ?? {}
+      const stepUsage = total.usage ?? {}
+      const browserSteps = stepUsage.browser ?? {}
+      const webSteps = stepUsage.web ?? {}
+      const bothSteps = stepUsage.both ?? {}
+      const billedFresh = Number(browserSteps.fresh ?? 0) + Number(webSteps.fresh ?? 0) + Number(bothSteps.fresh ?? 0)
+      const billedCache = Number(browserSteps.cacheRead ?? 0) + Number(webSteps.cacheRead ?? 0) + Number(bothSteps.cacheRead ?? 0)
+      const billedOut = Number(browserSteps.output ?? 0) + Number(webSteps.output ?? 0) + Number(bothSteps.output ?? 0)
+      const topTools = [...(schema.byTool ?? [])].sort((a, b) => b.chars - a.chars).slice(0, 3)
+      const share = Number(schema.chars ?? 0) > 0 && topTools.length > 0
+        ? Math.min(100, Math.round((topTools[0].chars / Number(schema.chars)) * 100))
+        : 0
+
+      return h('section', { style: SET_S.group },
+        h('div', { style: SET_S.groupTitle }, '花费'),
+        h('div', { style: SET_S.groupHint }, '这个插件让对话多花的钱，按三个不同的口径分开算——它们不能相加，含义也不同。'),
+        h('div', { style: SET_S.costGrid },
+          h('div', { style: SET_S.costCard },
+            h('div', { style: SET_S.costHead }, '① 固定在场'),
+            h('div', { style: SET_S.costValue }, `${tokens(schema.chars)} tokens`),
+            h('div', { style: SET_S.costHint }, `${count(schema.tools)} 个工具的定义，每个请求都发一遍。本进程 ${count(schema.requests)} 个模型步 ⇒ 共约 ${tokens(schema.charsSent)} tokens。`),
+            topTools.length === 0 ? null : h('div', { style: SET_S.costBar },
+              h('div', { style: { ...SET_S.costBarFill, width: `${share}%` } })),
+            topTools.length === 0 ? null : h('div', { style: SET_S.costHint }, `最贵的三个：${topTools.map((tool) => `${tool.name} ${count(tool.chars)} 字符`).join('、')}`)),
+          h('div', { style: SET_S.costCard },
+            h('div', { style: SET_S.costHead }, '② 调用产出'),
+            h('div', { style: SET_S.costValue }, `${tokens(Number(chars.browser ?? 0) + Number(chars.web ?? 0))} tokens`),
+            h('div', { style: SET_S.costHint }, `浏览器 ${count(calls.browser ?? 0)} 次 / ${tokens(chars.browser)}；联网搜索 ${count(calls.web ?? 0)} 次 / ${tokens(chars.web)}。这是注入上下文的文本量，之后的每一步都会重读它，所以实际影响比这个数大。`)),
+          h('div', { style: SET_S.costCard },
+            h('div', { style: SET_S.costHead }, '③ 整步用量（参考）'),
+            h('div', { style: SET_S.costValue }, `${count(billedFresh)} 新输入`),
+            h('div', { style: SET_S.costHint }, `缓存读 ${count(billedCache)}、输出 ${count(billedOut)}。这是调用过这些工具的步骤里，服务商报的整步用量——它含整个 prompt，不是本插件独占的部分，只作参考。`)),
+          h('div', { style: SET_S.costCard },
+            h('div', { style: SET_S.costHead }, '没算在内的'),
+            h('div', { style: SET_S.costHint }, '联网搜索接口内部那次模型调用：宿主只记录了请求、丢掉了响应里的用量，所以这里如实标为「未统计」，不做估算。本进程启动之前的对话也不在内（统计只跟着新事件走）。'))),
+        h('div', { style: SET_S.costFoot },
+          h('span', { style: SET_S.costHint }, `本进程启动以来 · 已折叠 ${count(usage.dropped ?? 0)} 个旧会话 · 记了 ${count(usage.events ?? 0)} 个事件`),
+          h('button', { type: 'button', style: SET_S.link, disabled: busy, onClick: () => void load() }, busy ? '刷新中…' : '刷新')),
+        usage.rows === undefined || usage.rows.length === 0 ? null : h('div', { style: SET_S.costHint },
+          `最近的会话：${usage.rows.slice(0, 5).map((row) => `${String(row.id).slice(0, 8)}（${count(row.steps)} 步，浏览器 ${count(row.calls?.browser ?? 0)} 次）`).join('；')}`))
     }
 
     /** The settings page: load, edit, save, and one line of live status. */
@@ -4805,6 +4926,9 @@ window.__ModuleLoader__.load({
             h('div', { style: SET_S.groupHint }, group.hint),
             rows)
         }),
+        // TICKET-072: read-only, so it sits with the groups but outside the draft:
+        // nothing in it is a config value and nothing here is saved.
+        h(CostSection, { read: () => callHost('/usage', { timeoutMs: 8000 }) }),
         h('div', { style: SET_S.bar },
           h('button', {
             type: 'button',

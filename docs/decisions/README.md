@@ -17,3 +17,4 @@
 | 010 | [010-first-touch-approval.md](010-first-touch-approval.md) | 共用浏览器的默认信任姿势：站点级首次写动作确认 | 已定（SPEC-003 / TICKET-037–039） |
 | 011 | [011-browser-trigger-hard-rules.md](011-browser-trigger-hard-rules.md) | 后台模式的浏览器触发做成硬规则 + 可配置清单，不只是提示词 | 已定并实现 |
 | 012 | [012-browse-mode-switch.md](012-browse-mode-switch.md) | 两种联网形态做成一个会话级开关，不做两个 agent preset | 已定并实现 |
+| 013 | [013-usage-accounting.md](013-usage-accounting.md) | 花费按三个口径分开报，拿不到的那部分如实标「未统计」 | 已定并实现 |

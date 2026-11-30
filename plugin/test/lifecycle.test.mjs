@@ -28,9 +28,16 @@ const TOOL_NAMES = [
 function capturingContext(order, options = {}) {
   const capture = []
   const effects = []
+  const listeners = []
   const ctx = {
     logger: { debug() {} },
     get: () => undefined,
+    // TICKET-072 subscribes to the append firehose, so a stand-in has to offer
+    // `on` the way Cordis does and hand back a disposer.
+    on(event, callback) {
+      listeners.push({ event, callback })
+      return async () => { order.push(`off:${event}`) }
+    },
     effect(callback, label) {
       effects.push(label)
       capture.push(callback())
@@ -45,7 +52,7 @@ function capturingContext(order, options = {}) {
       },
     },
   }
-  return { ctx, capture, effects }
+  return { ctx, capture, effects, listeners }
 }
 
 function fakeBridge(order, { failClose = false } = {}) {
@@ -103,8 +110,12 @@ test('teardown removes tools in reverse order, then the bridge, then the servers
   await capture[0]()
 
   const cleanup = order.slice(order.indexOf('register:browser_download') + 1)
-  assert.deepEqual(cleanup.slice(0, TOOL_NAMES.length), [...TOOL_NAMES].reverse().map((name) => `dispose:${name}`))
-  assert.deepEqual(cleanup.slice(TOOL_NAMES.length), ['bridge:close', 'sites:dispose'])
+  // TICKET-072 subscribed to the append firehose; because it was pushed last it
+  // is disposed first, which is what "no event reaches a half-torn plugin" means.
+  assert.equal(cleanup[0], 'off:session/event', 'the event subscription goes first')
+  const after = cleanup.slice(1)
+  assert.deepEqual(after.slice(0, TOOL_NAMES.length), [...TOOL_NAMES].reverse().map((name) => `dispose:${name}`))
+  assert.deepEqual(after.slice(TOOL_NAMES.length), ['bridge:close', 'sites:dispose'])
 })
 
 test('a failing bridge close does not skip the static servers', async () => {

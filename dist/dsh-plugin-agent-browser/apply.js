@@ -22,9 +22,10 @@ import { createPolicy } from './policy.js'
 import { StaticSites } from './static.js'
 import { DEFAULT_TRIGGER_MODE, decideFetch, TRIGGER_RETRY_LIMIT, triggerState, triggerText } from './trigger.js'
 import { createTools, feedbackSource, guardsSource, pageDownloadSource, snapshotSource } from './tools.js'
+import { createUsageMeter } from './usage.js'
 
 /** Bumped whenever the host half changes, so a reload can be told apart from a cache. */
-export const HOST_REV = 41
+export const HOST_REV = 42
 
 /**
  * Fields the settings page may edit, and whether saving one reloads the plugin.
@@ -859,6 +860,14 @@ export function applyAgentBrowser(ctx, config = {}, overrides = {}) {
   // (and leaves the bridge usable in tests that never create a timeline).
   bridge.setTimeline?.(tools.timeline ?? null)
 
+  // TICKET-072: what this plugin costs. The meter folds `session/event`, which
+  // is the append firehose — one delivery per event, no polling, no replay. It
+  // is fed the definitions below so the fixed cost is measured, not guessed,
+  // and it goes out on `GET /usage` for the settings page to render.
+  const usage = createUsageMeter()
+  usage.setTools(tools)
+  bridge.setUsageReader?.(() => usage.snapshot())
+
   // Snapshot before registering: after this point every name above is ours.
   const taken = takenToolNames(ctx, tools.map((tool) => tool.name))
 
@@ -947,6 +956,24 @@ export function applyAgentBrowser(ctx, config = {}, overrides = {}) {
       setMode: (sessionId, mode, detail) => bridge.setMode(sessionId, mode, detail),
       modeOf: (sessionId) => bridge.modeOf(sessionId),
     }, log))
+    // TICKET-072: the accounting firehose. `session/event` fires once per
+    // committed event and never for constructor seeds, so the meter counts this
+    // process's activity and nothing replayed into it. Disposed with the effect:
+    // a reload must not leave a second meter folding the same events.
+    try {
+      const off = ctx.on('session/event', (session, event) => {
+        try {
+          const id = typeof session?.header?.id === 'string' ? session.header.id : ''
+          usage.observe(id, event)
+        } catch {
+          // Counting must never break the step that produced the event.
+        }
+      })
+      if (typeof off === 'function') disposers.push(off)
+    } catch (error) {
+      failed.push({ name: 'session/event', error: String(error?.message ?? error) })
+      log(`could not subscribe to session/event: ${error?.message ?? error}`)
+    }
     // The tool surface and any ownership clash go out on `/health`: a half-dead
     // plugin is otherwise indistinguishable from a working one from outside.
     bridge.setDiagnostics?.({
