@@ -132,7 +132,8 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 要点：
 
-- **标"即时"的字段**（前五个：`activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing`、`trigger.mode`，以及 `approvals.mode`）改动后不用重启插件，下一条命令就按新值走（面板在被接管时也不会被打断）。
+- **标"即时"的字段**（`activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing`，加上 `trigger.mode`、`approvals.mode`、`searchFallback.enabled`）改动后不用重载插件，下一条命令就按新值走（面板在被接管时也不会被打断）。
+- **一组里可以一半即时、一半重载**，`trigger`、`approvals`、`searchFallback` 就是这样：`mode`/`enabled` 这类开关是每次现读的，清单和上限是建工具时读一次的。设置页底部会写明「保存后立即生效的字段」，并在保存回执里说清这次到底重载了没有（`restart: true|false`、`restarting: [...]`），不靠猜。
 - **标"改后重载"的字段**改动后插件会自动重载一次：桥重启、在飞命令失败、面板标签保留。不要频繁改这些字段。
 - 拒绝类策略（scheme / 扩展名 / 大小 / 会话名单 / eval 开关）统一在 `plugin/policy.js` 里判定，错误都带稳定 code（`scheme_rejected`、`download_rejected`、`eval_disabled`、`session_not_allowed` 等），见 `docs/tickets/024-policy-guards.md`。
 
@@ -251,16 +252,20 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | 分组 | 字段 | 保存后 |
 |---|---|---|
 | 行为 | `activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing` | 立即生效，不用重启 |
+| 后台联网规则 | `trigger.mode` → 立即；`trigger.sites` | `mode` 立即生效；只改 `sites` 才重载 |
+| 写动作确认 | `approvals.mode` → 立即；`approvals.timeoutMs`、`approvals.sensitiveSites` | `mode` 立即生效；改另两项才重载 |
+| 页面弹窗 | `dialogs.mode` | 插件重新加载一次 |
 | 预算 | `limits.navigationTimeoutMs`、`limits.snapshotMaxChars`、`limits.evalMaxChars` | 插件重新加载一次（约 1–2 s，面板自动重连） |
 | 下载 | `downloads.dir`、`downloads.maxBytes`、`downloads.extraBlockedExtensions`、`downloads.pageSession` | 同上 |
-| 搜索兜底 | `searchFallback.enabled`、`searchFallback.maxResults` | 同上 |
-| 会话白名单 | `sessions.allowlist` | 同上 |
-| 本地文件服务 | `static.maxBytes` | 同上 |
+| 搜索兜底 | `searchFallback.enabled` → 立即；`searchFallback.maxResults` | `enabled` 立即生效；改 `maxResults` 才重载 |
+| 会话白名单 | `sessions.allowlist` | 插件重新加载一次 |
 | 可见反馈 | `feedback.enabled`、`feedback.durationMs` | 同上 |
-| 多标签 | `tabs.parallel` | 同上 |
-| 取消 | `cancel.pageWork` | 同上 |
+| 多标签与取消 | `tabs.parallel`、`cancel.pageWork` | 同上 |
+| 本地文件服务 | `static.maxBytes` | 同上 |
 
-页面顶部直接显示现况：桥的 origin 与端口、已注册几个工具、当前几个会话持有浏览器。保存时只提交改动过的顶层字段；"需要重启"的那几组会明确提示插件正在重新加载。写配置走的是 DSH 自己的 config editor（和你在「插件」里改 YAML 是同一个通道），所以 `cordis.patch.yml` 永远不会被本插件改写。
+面板通道的 `bridge.port` / `bridge.requestTimeoutMs` **不在设置页里**：`0` 表示让系统挑端口（写死会和第二个实例撞车），超时是排障时才动的旋钮，把它们摆给普通用户只会制造误配。要改仍然直接写 YAML。
+
+页面顶部直接显示现况：桥的 origin 与端口、已注册几个工具、当前几个会话持有浏览器。保存时只提交改动过的顶层字段；"需要重启"的那几组会明确提示插件正在重新加载，回执里带 `restart` 与 `restarting`（哪几个键触发了重载），所以「保存了但没有生效」可以被区分成「重载了」和「没重载」。写配置走的是 DSH 自己的 config editor（和你在「插件」里改 YAML 是同一个通道），所以 `cordis.patch.yml` 永远不会被本插件改写。保存成功后面板会丢掉自己缓存的那几个策略（弹窗模式、反馈、多标签、取消），下一次直接按新值走，不必刷新页面。
 
 > 如果页面底部显示"这个 profile 不能保存插件配置"，说明宿主没有给它 config editor（多见于只读或内置 profile）——此时表单只读，改配置请用 YAML。
 

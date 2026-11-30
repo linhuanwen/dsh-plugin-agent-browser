@@ -11,7 +11,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Bridge, BRIDGE_PREFIX } from '../bridge.js'
-import { CONFIG_FIELDS, createConfigChannel, snapshotConfig } from '../apply.js'
+import { CONFIG_FIELDS, createConfigChannel, restartKeysFor, snapshotConfig } from '../apply.js'
 import { normalizeConfig } from '../config.js'
 
 /** A bridge whose config channel is the one under test. */
@@ -171,4 +171,76 @@ test('snapshotConfig unwraps volatile readers and copies the nested groups', () 
   const copy = snapshotConfig(config, normalizeConfig(config))
   copy.limits.snapshotMaxChars = 1
   assert.equal(values.limits.snapshotMaxChars, 2_000, 'each snapshot is its own object')
+})
+
+/**
+ * TICKET-071: a mixed group must not be reported as a whole-group reload.
+ *
+ * Before this, `trigger` was declared `'restart'`, so saving a change to
+ * `trigger.mode` told the user the plugin was reloading when the loader had
+ * actually committed the value in place (the field is `.volatile()`). The
+ * inverse mistake is worse: calling something instant that the plugin only
+ * reads at apply time leaves the old behaviour running with no hint.
+ */
+test('a volatile subfield of a mixed group saves without a reload', async () => {
+  const editor = fakeEditor()
+  const config = {}
+  const settings = normalizeConfig(config)
+  const channel = createConfigChannel(fakeCtx(editor), config, settings)
+  const bridge = bridgeWith(channel)
+  const { base, auth } = await start(bridge)
+  try {
+    const post = (patch) => fetch(`${base}/config`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ patch }),
+    })
+    const mode = await post({ trigger: { mode: 'off', sites: [] } })
+    assert.equal(mode.status, 200)
+    const modeBody = await mode.json()
+    assert.equal(modeBody.restart, false, 'trigger.mode is read per call, so nothing reloads')
+    assert.deepEqual(modeBody.restarting, [])
+
+    const sites = await post({ trigger: { mode: 'off', sites: ['example.com'] } })
+    const sitesBody = await sites.json()
+    assert.equal(sitesBody.restart, true, 'trigger.sites is read when the plugin is built')
+    assert.deepEqual(sitesBody.restarting, ['trigger'])
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('the config channel reports which subfields apply live', async () => {
+  const config = {}
+  const channel = createConfigChannel(fakeCtx(fakeEditor()), config, normalizeConfig(config))
+  const bridge = bridgeWith(channel)
+  const { base, auth } = await start(bridge)
+  try {
+    const body = await (await fetch(`${base}/config`, { headers: auth })).json()
+    assert.deepEqual(body.liveSubfields.trigger, ['mode'])
+    assert.deepEqual(body.liveSubfields.approvals, ['mode'])
+    assert.deepEqual(body.liveSubfields.searchFallback, ['enabled'])
+    assert.equal(body.fields.trigger, 'field', 'a mixed group is not a plain restart')
+    assert.equal(body.fields.limits, 'restart')
+    assert.equal(body.fields.routing, 'volatile')
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('restartKeysFor names only the keys that need the plugin rebuilt', () => {
+  const previous = snapshotConfig({}, normalizeConfig({}))
+  assert.deepEqual(restartKeysFor({ routing: 'on' }, previous), [], 'volatile fields never restart')
+  assert.deepEqual(restartKeysFor({ limits: { ...previous.limits } }, previous), ['limits'])
+  assert.deepEqual(restartKeysFor({ trigger: { ...previous.trigger, mode: 'hint' } }, previous), [], 'mode alone is live')
+  assert.deepEqual(
+    restartKeysFor({ trigger: { ...previous.trigger, sites: ['example.com'] } }, previous),
+    ['trigger'],
+    'the list itself reloads',
+  )
+  assert.deepEqual(
+    restartKeysFor({ trigger: { mode: 'hint', sites: ['example.com'] } }, previous),
+    ['trigger'],
+    'one reload covers both when only the non-live half changed the outcome',
+  )
 })

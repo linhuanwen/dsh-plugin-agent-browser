@@ -24,15 +24,24 @@ import { DEFAULT_TRIGGER_MODE, decideFetch, TRIGGER_RETRY_LIMIT, triggerState, t
 import { createTools, feedbackSource, guardsSource, pageDownloadSource, snapshotSource } from './tools.js'
 
 /** Bumped whenever the host half changes, so a reload can be told apart from a cache. */
-export const HOST_REV = 40
+export const HOST_REV = 41
 
 /**
  * Fields the settings page may edit, and whether saving one reloads the plugin.
  *
- * Mirrors the schema in `plugin/index.js`: a `volatile` field is read through
- * `.get()` on every use, so saving it applies immediately; anything else makes
- * the loader rebuild the plugin (the bridge gets a fresh port, the panel
- * reconnects). Kept as a plain map so tests can assert it without the host.
+ * Three values, because a group is not always uniform (TICKET-071):
+ * - `volatile`  - every subfield is read through `.get()` on each use; saving
+ *   applies immediately and the loader does not remount the plugin.
+ * - `restart`   - at least one subfield is plain data the plugin reads once at
+ *   apply time, so the loader rebuilds the plugin (new bridge port, the panel
+ *   reconnects).
+ * - `field`     - the group mixes both. `VOLATILE_SUBFIELDS` names the members
+ *   that apply live; saving any of the others reloads. Before TICKET-071 the
+ *   whole group was reported as `restart`, which made the page claim a reload
+ *   the loader never performed.
+ *
+ * Mirrors the schema in `plugin/index.js`. Kept as a plain map so tests can
+ * assert it without the host.
  */
 export const CONFIG_FIELDS = Object.freeze({
   activation: 'volatile',
@@ -42,19 +51,71 @@ export const CONFIG_FIELDS = Object.freeze({
   routing: 'volatile',
   // TICKET-069: `mode` is read per call (flipping it applies to the next step);
   // `sites` is data and reloads the plugin, like `approvals.sensitiveSites`.
-  trigger: 'restart',
+  trigger: 'field',
   bridge: 'restart',
   limits: 'restart',
   downloads: 'restart',
   sessions: 'restart',
-  searchFallback: 'restart',
+  // `enabled` is a reader (one failed open can be retried after turning it off);
+  // `maxResults` is read when the tools are built.
+  searchFallback: 'field',
   static: 'restart',
-  approvals: 'restart',
+  // `mode` is read per write by the approval gate; the timeout and the site
+  // list are read when the tools are built.
+  approvals: 'field',
   dialogs: 'restart',
   feedback: 'restart',
   tabs: 'restart',
   cancel: 'restart',
 })
+
+/**
+ * Subfields inside a `field`-class group that apply without a reload.
+ *
+ * Only list a subfield here when the host half reads it through `readField()`
+ * at the moment of use. Anything the **client** half caches once (dialogs mode,
+ * feedback policy, tab parallelism, cancellation depth are all fetched from
+ * `GET /config` and remembered) must not be listed: a live change would never
+ * reach the panel, so reporting it as instant would be a lie about behaviour
+ * rather than a wording preference.
+ */
+export const VOLATILE_SUBFIELDS = Object.freeze({
+  trigger: Object.freeze(['mode']),
+  approvals: Object.freeze(['mode']),
+  searchFallback: Object.freeze(['enabled']),
+})
+
+/**
+ * Which top-level keys in a patch force a reload.
+ *
+ * Granularity matters in both directions: reloading for a field that applies
+ * live makes the page show a pointless "reloading…" spinner, and *not*
+ * reloading for one that does not silently keeps the old behaviour.
+ * @param {object} patch - shallow patch of top-level fields.
+ * @param {object} [previous] - values before the write, from `snapshotConfig`.
+ * @returns {string[]} the keys that need the plugin rebuilt.
+ */
+export function restartKeysFor(patch, previous = {}) {
+  const keys = []
+  for (const key of Object.keys(patch)) {
+    const kind = CONFIG_FIELDS[key]
+    if (kind === 'volatile') continue
+    if (kind === 'restart') { keys.push(key); continue }
+    // `field`: only the subfields that are not live force the rebuild.
+    const live = VOLATILE_SUBFIELDS[key] ?? []
+    const before = previous?.[key] ?? {}
+    const after = patch[key] ?? {}
+    const changed = typeof after === 'object' && after !== null && typeof before === 'object' && before !== null
+      ? new Set([...Object.keys(before), ...Object.keys(after)])
+      : null
+    if (changed === null) { keys.push(key); continue }
+    for (const sub of changed) {
+      if (live.includes(sub)) continue
+      if (JSON.stringify(before[sub]) !== JSON.stringify(after[sub])) { keys.push(key); break }
+    }
+  }
+  return keys
+}
 
 /**
  * Tool names the host already has registered, from this plugin's point of view.
@@ -109,6 +170,14 @@ export function snapshotConfig(config, settings) {
     evalEnabled: readField(config?.evalEnabled, settings.evalEnabled ?? true) !== false,
     claimBrowserUse: readField(config?.claimBrowserUse, settings.claimBrowserUse ?? true) !== false,
     routing: readField(config?.routing, DEFAULT_ROUTING),
+    // TICKET-071: the settings page renders `trigger`, so the snapshot has to
+    // carry it — a group with no value in `values` is silently skipped by the
+    // renderer (`at(draft, path) !== undefined`), which is how this group went
+    // missing from Settings while the README documented it.
+    trigger: {
+      mode: readField(config?.trigger?.mode, settings.trigger?.mode),
+      sites: [...(settings.trigger?.sites ?? [])],
+    },
     bridge: { ...settings.bridge },
     limits: { ...settings.limits },
     downloads: {
@@ -166,7 +235,7 @@ export function createConfigChannel(ctx, config, settings, log = () => {}) {
   const hmr = typeof ctx?.get === 'function' ? ctx.get('hmr') : undefined
   const exit = typeof hmr?.executing?.exit === 'function' ? (run) => hmr.executing.exit(run) : (run) => run()
   return {
-    read: () => ({ values: values(), fields: CONFIG_FIELDS }),
+    read: () => ({ values: values(), fields: CONFIG_FIELDS, liveSubfields: VOLATILE_SUBFIELDS }),
     /**
      * @param {object} patch - shallow patch of top-level fields; the editor
      *   replaces whole groups, so a nested change resends that group.
@@ -175,10 +244,14 @@ export function createConfigChannel(ctx, config, settings, log = () => {}) {
     write: async (patch) => {
       const unknown = Object.keys(patch).filter((key) => !(key in CONFIG_FIELDS))
       if (unknown.length > 0) throw new Error(`unknown config fields: ${unknown.join(', ')}`)
-      const restart = Object.keys(patch).some((key) => CONFIG_FIELDS[key] === 'restart')
+      // Compare against the pre-write snapshot: for a mixed group only the
+      // non-live subfields matter, and "changed" needs something to compare to.
+      const before = values()
+      const restarting = restartKeysFor(patch, before)
+      const restart = restarting.length > 0
       await exit(() => editor.edit(entry, (current) => ({ ...current, ...patch })))
-      log(`config saved from the settings page: ${Object.keys(patch).join(', ')}${restart ? ' (restart)' : ''}`)
-      return { values: values(), fields: CONFIG_FIELDS, restart }
+      log(`config saved from the settings page: ${Object.keys(patch).join(', ')}${restart ? ` (restart: ${restarting.join(', ')})` : ''}`)
+      return { values: values(), fields: CONFIG_FIELDS, liveSubfields: VOLATILE_SUBFIELDS, restart, restarting }
     },
   }
 }

@@ -1,0 +1,248 @@
+/**
+ * TICKET-071: every configurable field must reach the Settings page.
+ *
+ * Why this is a test and not a review habit: 2.0.0 shipped a whole config group
+ * (`trigger`) that existed in the schema, was documented in the README, and had
+ * no control in Settings at all - the only way to turn the background rule off
+ * was to hand-edit `cordis.patch.yml`. Nothing failed. The page rendered, it
+ * just rendered less than the plugin accepts, and a missing row is invisible by
+ * construction.
+ *
+ * Two independent things can drop a field, and this file pins both separately:
+ *
+ *  1. `snapshotConfig` in `plugin/apply.js` decides what the page is told. The
+ *     renderer skips a row whose value is `undefined` (`at(draft, path) !==
+ *     undefined`), so a group missing from the snapshot disappears silently.
+ *  2. `SETTINGS_GROUPS` in `plugin/client.js` decides what has a control.
+ *
+ * The first is covered against the real host function; the second by rendering
+ * the real page in a `vm` sandbox and collecting the row keys it produced.
+ * `bridge` is the one deliberate omission (see the assertion at the bottom).
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import vm from 'node:vm'
+import { fileURLToPath } from 'node:url'
+import { CONFIG_FIELDS, snapshotConfig } from '../apply.js'
+import { normalizeConfig } from '../config.js'
+
+const CLIENT = fileURLToPath(new URL('../client.js', import.meta.url))
+
+/** Groups the Settings page deliberately does not show. */
+const HIDDEN = new Set(['bridge'])
+
+function createReact() {
+  const cells = []
+  let index = 0
+  const effects = []
+  return {
+    effects,
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children: children.length <= 1 ? children[0] : children }
+    },
+    useState(initial) {
+      const at = index++
+      if (!(at in cells)) cells[at] = typeof initial === 'function' ? initial() : initial
+      return [cells[at], (next) => { cells[at] = typeof next === 'function' ? next(cells[at]) : next }]
+    },
+    useEffect(fn) { effects.push(fn) },
+    useCallback(fn) { return fn },
+    render(Component) {
+      index = 0
+      return Component({})
+    },
+    /** Run the effects queued by the last render, once. */
+    flush() {
+      const queued = effects.splice(0)
+      for (const fn of queued) fn()
+    },
+  }
+}
+
+/** Let pending promises inside the page resolve. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+/**
+ * Evaluate the bundle with a fetch stand-in that answers discovery and /config.
+ * @param {{ values: object, fields: object, liveSubfields?: object }} config - what the host would answer.
+ */
+async function loadPage(config) {
+  const React = createReact()
+  const source = await readFile(CLIENT, 'utf8')
+  let registration
+  const json = (body) => ({ ok: true, status: 200, json: async () => body })
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(next) { registration = next } },
+      open() {},
+      location: { href: 'http://127.0.0.1:0/' },
+    },
+    console,
+    fetch: async (url) => {
+      const target = String(url)
+      if (target.startsWith('/agent-browser/discovery') || target.includes('/agent-browser/discovery')) {
+        return json({ ok: true, mark: 'dsh-plugin-agent-browser/1', port: 4321, token: 'test-token', origin: 'http://127.0.0.1:4321' })
+      }
+      if (target.includes('/config')) {
+        return json({ ok: true, mark: 'dsh-plugin-agent-browser/1', ...config })
+      }
+      if (target.includes('/health') || target.includes('/source') || target.includes('/timeline')) {
+        return json({ ok: true, mark: 'dsh-plugin-agent-browser/1', clients: 0, diagnostics: {} })
+      }
+      return json({ ok: true, mark: 'dsh-plugin-agent-browser/1' })
+    },
+    setTimeout: (fn) => { if (typeof fn === 'function') return 0; return 0 },
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    AbortController,
+    Promise,
+  }
+  sandbox.globalThis = sandbox
+  vm.runInNewContext(source, sandbox, { filename: 'plugin/client.js' })
+  const plugin = registration.factory((specifier) => {
+    if (specifier === 'react') return React
+    throw new Error(`settings coverage: unexpected require(${JSON.stringify(specifier)})`)
+  })
+  const slots = []
+  plugin.apply({
+    effect(fn) { return fn() },
+    slots: {
+      inject(name, fn) { return fn() },
+      register(spec, Component) { slots.push({ spec, Component }); return () => {} },
+    },
+    sidebarRightTabs: { register: () => () => {} },
+    sidebarRight: { openTab() {}, openTabIn() {}, openResource() {} },
+    layout: {},
+  })
+  const page = slots.find(({ spec }) => spec.name === 'settings.section')
+  assert.notEqual(page, undefined, 'no settings.section registration')
+  return { React, page }
+}
+
+/** Collect every row key (`label` elements carry the field path) and group title. */
+function rowsOf(tree) {
+  const keys = new Set()
+  const titles = new Set()
+  const walk = (node) => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) { for (const item of node) walk(item); return }
+    if (node.type === 'label' && typeof node.props?.key === 'string') keys.add(node.props.key)
+    if (typeof node.children === 'string' && node.children.length > 0 && node.children.length < 24) titles.add(node.children)
+    walk(node.children)
+  }
+  walk(tree)
+  return { keys, titles }
+}
+
+/** Render the page far enough that `doc` is loaded and the form is drawn. */
+async function renderLoaded(React, page) {
+  React.render(page.Component)
+  React.flush()
+  await settle()
+  await settle()
+  const tree = React.render(page.Component)
+  return { tree, ...rowsOf(tree) }
+}
+
+test('snapshotConfig carries every group the page renders', () => {
+  const config = {}
+  const values = snapshotConfig(config, normalizeConfig(config))
+  for (const key of Object.keys(CONFIG_FIELDS)) {
+    assert.notEqual(values[key], undefined, `snapshotConfig has no \`${key}\`, so the page would skip that group silently`)
+  }
+})
+
+test('snapshotConfig resolves a live trigger reader and copies the site list', () => {
+  const config = {
+    trigger: {
+      mode: { get: () => 'hint' },
+      sites: ['example.com/docs'],
+    },
+  }
+  const values = snapshotConfig(config, normalizeConfig(config))
+  assert.equal(values.trigger.mode, 'hint', 'a volatile reader must be unwrapped for the form')
+  assert.deepEqual(values.trigger.sites, ['example.com/docs'])
+  assert.deepEqual(values.trigger.sites, ['example.com/docs'], 'the list is a copy')
+  assert.notEqual(values.trigger.sites, config.trigger.sites)
+})
+
+test('the rendered page has a control for every configurable group', async () => {
+  const config = {}
+  const settings = normalizeConfig(config)
+  const values = snapshotConfig(config, settings)
+  const { React, page } = await loadPage({ values, fields: CONFIG_FIELDS })
+  const { keys } = await renderLoaded(React, page)
+  assert.ok(keys.size > 20, `expected a full form, got ${keys.size} rows`)
+  for (const key of Object.keys(CONFIG_FIELDS)) {
+    if (HIDDEN.has(key)) continue
+    const covered = [...keys].some((path) => path === key || path.startsWith(`${key}.`))
+    assert.ok(covered, `\`${key}\` is accepted by the plugin but has no control in Settings`)
+  }
+})
+
+test('bridge stays out of the page on purpose', async () => {
+  const config = {}
+  const settings = normalizeConfig(config)
+  const values = snapshotConfig(config, settings)
+  const { React, page } = await loadPage({ values, fields: CONFIG_FIELDS })
+  const { keys } = await renderLoaded(React, page)
+  // Port 0 means "let the OS pick" and a fixed value collides with a second
+  // instance; the timeout is a debugging knob. Neither belongs in a form that
+  // an ordinary user is invited to change.
+  assert.equal([...keys].some((path) => path.startsWith('bridge.')), false, 'bridge must not be offered in Settings')
+})
+
+/** Walk the element tree and return the first node matching a predicate. */
+function find(tree, predicate) {
+  let hit = null
+  const walk = (node) => {
+    if (hit !== null || node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) { for (const item of node) walk(item); return }
+    if (predicate(node)) { hit = node; return }
+    walk(node.children)
+  }
+  walk(tree)
+  return hit
+}
+
+/**
+ * TICKET-071: saving from the page must not leave the running panel on a stale
+ * cached policy.
+ *
+ * The panel caches `dialogs.mode`, the feedback pair, `tabs.parallel` and
+ * `cancel.pageWork` because each sits on a hot path. A save that reports
+ * "已保存，立即生效" while those four keep obeying the old value is a bug the user
+ * would only find by restarting. Driving a real save also proves the page's save
+ * path is wired end to end - a `ReferenceError` inside it would be swallowed
+ * into the error line, which this test would then see.
+ */
+test('saving from the page succeeds and reports the outcome', async () => {
+  const config = {}
+  const settings = normalizeConfig(config)
+  const values = snapshotConfig(config, settings)
+  const { React, page } = await loadPage({ values, fields: CONFIG_FIELDS })
+  React.render(page.Component)
+  React.flush()
+  await settle()
+  await settle()
+  let tree = React.render(page.Component)
+
+  const select = find(tree, (node) => node.type === 'select' && node.props?.value === 'hard')
+  assert.notEqual(select, undefined, 'the trigger strength control should start at hard')
+  select.props.onChange({ target: { value: 'off' } })
+  tree = React.render(page.Component)
+
+  const save = find(tree, (node) => node.type === 'button' && node.children === '保存')
+  assert.notEqual(save, undefined, 'no save button after an edit')
+  assert.notEqual(save.props.disabled, true, 'the save button must unlock once something changed')
+  await save.props.onClick()
+  await settle()
+
+  tree = React.render(page.Component)
+  const errorLine = find(tree, (node) => node.type === 'div' && node.props?.style?.color === '#d92d20')
+  assert.equal(errorLine, null, `saving reported an error: ${errorLine === null ? '' : JSON.stringify(errorLine.children)}`)
+  const note = find(tree, (node) => node.type === 'span' && typeof node.children === 'string' && node.children.startsWith('已保存'))
+  assert.notEqual(note, undefined, 'a successful save must say so in the status line')
+})

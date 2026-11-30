@@ -8,11 +8,14 @@
  *
  * Config groups mirror the ticket that introduced them (TICKET-016, plus
  * `sessions` from TICKET-024 and `searchFallback` from TICKET-027): `bridge` /
- * `limits` / `downloads` / `static` / `sessions` / `searchFallback.maxResults`
- * are restart fields (the plugin is replaced when they change), while
- * `activation`, `fitWidth`, `evalEnabled`, `claimBrowserUse`, `routing` and
- * `searchFallback.enabled` are `.volatile()` — the loader hands back a reader, and
- * the host half reads it on every command, so a config-editor change applies live.
+ * `limits` / `downloads` / `static` / `sessions` / `dialogs` / `feedback` /
+ * `tabs` / `cancel` are restart fields (the plugin is replaced when they
+ * change), while `activation`, `fitWidth`, `evalEnabled`, `claimBrowserUse`,
+ * `routing` and the `.volatile()` subfields named in `VOLATILE_SUBFIELDS`
+ * (`trigger.mode`, `approvals.mode`, `searchFallback.enabled`) are read through a
+ * reader on every use, so a config-editor change applies live. The loader honours
+ * `.volatile()` per field, so a group can mix the two; `CONFIG_FIELDS` in
+ * `apply.js` is what the settings page reads to tell the user which is which.
  */
 import z from '@deepseek-ai/schemastery'
 import { ACTIVATIONS } from './activation.js'

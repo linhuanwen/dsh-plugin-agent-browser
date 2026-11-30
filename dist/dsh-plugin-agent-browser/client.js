@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 74
+    const CLIENT_REV = 75
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -626,7 +626,29 @@ window.__ModuleLoader__.load({
      */
     let guardsSourceCache = ''
 
-    /** `dialogs.mode` from the host config, fetched once (`record` / `off`). @type {string} */
+    /**
+     * Bumped whenever a config write may have changed a cached policy.
+     *
+     * The panel caches four policies (`dialogs.mode`, the feedback pair, the tab
+     * and cancellation switches) because each is read on a hot path. The
+     * settings page is in this same bundle, so it can tell them to forget what
+     * they cached - otherwise a save is reported as done while the running
+     * panel keeps obeying the old value until the page is reloaded (TICKET-071).
+     * @type {number}
+     */
+    let configGeneration = 0
+
+    /** Drop every cached host policy so the next read asks again. */
+    function invalidateConfigCaches() {
+      configGeneration += 1
+      dialogsModeCache = ''
+      feedbackConfigCache = null
+      tabsConfigCache = null
+      cancelConfigCache = null
+      report('config caches dropped', { generation: configGeneration })
+    }
+
+    /** `dialogs.mode` from the host config (`record` / `off`). @type {string} */
     let dialogsModeCache = ''
 
     /** `inject/feedback.js` source, fetched once (TICKET-055). @type {string} */
@@ -4467,11 +4489,38 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        // TICKET-071: this group existed in the README and in the schema from
+        // 2.0.0 on, but never reached Settings, so the only way to turn the
+        // background rule off was to edit cordis.patch.yml by hand.
+        title: '后台联网规则',
+        hint: '后台模式下 `web_fetch` 打不开的站点清单：命中就直接改用浏览器，省掉一次注定失败的请求。保存后插件会重新加载一次。',
+        fields: [
+          { path: ['trigger', 'mode'], label: '规则强度', kind: 'select', options: [['hard', '硬规则（拒绝那次 web_fetch，并指路 browser_open）'], ['hint', '只写提示词，不拦'], ['off', '关（1.5.x 行为）']] },
+          { path: ['trigger', 'sites'], label: '必须开浏览器的站点', kind: 'list', hint: '留空 = 内置 17 条（地图 5、电商票务 8、大众点评、微博/小红书/知乎）。填了就整表替换，条目写 host 或 host/path。' },
+        ],
+      },
+      {
+        title: '写动作确认',
+        hint: '读动作从不打扰，只有会改变页面的动作才问。保存后插件会重新加载一次。',
+        fields: [
+          { path: ['approvals', 'mode'], label: '写动作确认', kind: 'select', options: [['first-touch', '每个站点第一次写动作问一次'], ['off', '不问（1.4.x 行为）']] },
+          { path: ['approvals', 'timeoutMs'], label: '等你作答的上限（毫秒）', kind: 'number', min: 2000, step: 1000, hint: '超时按拒绝处理，动作不会发出。' },
+          { path: ['approvals', 'sensitiveSites'], label: '每次都问的站点', kind: 'list', hint: '主机名或 URL；即使本会话已允许也照问。' },
+        ],
+      },
+      {
+        title: '页面弹窗',
+        hint: '保存后插件会重新加载一次，下次导航起按新设置处理。',
+        fields: [
+          { path: ['dialogs', 'mode'], label: 'alert / confirm / prompt', kind: 'select', options: [['record', '拦截并保守作答（页面不会卡死，弹窗内容列在结果里）'], ['off', '原生弹窗（会冻结页面直到人点掉）']] },
+        ],
+      },
+      {
         title: '预算',
-        hint: '保存后插件会重新加载一次：桥端口变了，面板会自动重连。',
+        hint: '只影响单个工具的默认上限；保存后插件会重新加载一次，面板会自动重连。',
         fields: [
           { path: ['limits', 'navigationTimeoutMs'], label: '打开页面超时（毫秒）', kind: 'number', min: 1000, step: 1000 },
-          { path: ['limits', 'snapshotMaxChars'], label: '快照默认字符上限', kind: 'number', min: 200, step: 200 },
+          { path: ['limits', 'snapshotMaxChars'], label: '快照默认字符上限', kind: 'number', min: 200, step: 200, hint: '调小是省上下文最直接的办法。' },
           { path: ['limits', 'evalMaxChars'], label: 'eval 默认字符上限', kind: 'number', min: 200, step: 200 },
         ],
       },
@@ -4482,6 +4531,7 @@ window.__ModuleLoader__.load({
           { path: ['downloads', 'dir'], label: '下载目录', kind: 'text' },
           { path: ['downloads', 'maxBytes'], label: '单文件上限（字节）', kind: 'number', min: 1, step: 1048576 },
           { path: ['downloads', 'extraBlockedExtensions'], label: '额外禁止的扩展名', kind: 'list', transform: (item) => item.replace(/^\./, '').toLowerCase() },
+          { path: ['downloads', 'pageSession'], label: '允许借用面板页面的登录态下载', kind: 'bool', hint: '开启后可用 browser_download({ withPageSession: true })；字节由页面带 Cookie 取出。' },
         ],
       },
       {
@@ -4505,6 +4555,14 @@ window.__ModuleLoader__.load({
         fields: [
           { path: ['feedback', 'enabled'], label: '动作后在页面上画落点痕迹', kind: 'bool' },
           { path: ['feedback', 'durationMs'], label: '痕迹停留时长（毫秒，100–5000）', kind: 'number', min: 100, step: 100 },
+        ],
+      },
+      {
+        title: '多标签与取消',
+        hint: '每个页面工具都能用 `tab` 指定标签；这两项决定并行度和取消的深度。保存后插件会重新加载一次。',
+        fields: [
+          { path: ['tabs', 'parallel'], label: '允许指向不同标签的读动作同时进行', kind: 'bool', hint: '写动作始终一次一个。' },
+          { path: ['cancel', 'pageWork'], label: '取消时也通知页面停下正在跑的作业', kind: 'bool', hint: '关掉后取消只丢弃结果，页面作业自己跑完。' },
         ],
       },
       {
@@ -4580,6 +4638,33 @@ window.__ModuleLoader__.load({
         return patch
       }
 
+      /**
+       * Which patched keys make the plugin reload.
+       *
+       * Mirrors `restartKeysFor` in `plugin/apply.js`; the host sends the answer
+       * back with each save, this local copy is only used to decide whether a
+       * missing reply is worth waiting out (a reload can kill the response).
+       */
+      const restarting = (patch) => {
+        const fields = doc?.fields ?? {}
+        const live = doc?.liveSubfields ?? {}
+        const keys = []
+        for (const key of Object.keys(patch)) {
+          if (fields[key] === 'volatile') continue
+          if (fields[key] === 'restart') { keys.push(key); continue }
+          const allowed = live[key] ?? []
+          const before = doc?.values?.[key] ?? {}
+          const after = patch[key] ?? {}
+          if (typeof after !== 'object' || after === null || typeof before !== 'object' || before === null) { keys.push(key); continue }
+          const subs = new Set([...Object.keys(before), ...Object.keys(after)])
+          for (const sub of subs) {
+            if (allowed.includes(sub)) continue
+            if (JSON.stringify(at(before, [sub])) !== JSON.stringify(at(after, [sub]))) { keys.push(key); break }
+          }
+        }
+        return keys
+      }
+
       // A restart-class write reloads the plugin half-way through the request, so
       // the reply may never arrive even though the save landed. Ask again until the
       // new values are visible, and only then call it saved.
@@ -4614,15 +4699,20 @@ window.__ModuleLoader__.load({
           })
           setDoc(data)
           setDraft(JSON.parse(JSON.stringify(data.values ?? {})))
+          // The running panel may still be obeying a value it cached at boot.
+          invalidateConfigCaches()
           setNote(data.restart === true ? '已保存，插件正在重新加载；面板会自动重连。' : '已保存，立即生效。')
           if (data.restart === true) setTimeout(() => { void loadHealth() }, 2500)
           else void loadHealth()
         } catch (failure) {
-          const restartKeys = Object.keys(patch).filter((key) => doc?.fields?.[key] === 'restart')
-          const confirmed = restartKeys.length > 0 ? await confirmAfterReload(patch) : null
+          // A reload can kill the reply even though the write landed; only wait
+          // it out when something in the patch actually restarts the plugin.
+          const pending = restarting(patch)
+          const confirmed = pending.length > 0 ? await confirmAfterReload(patch) : null
           if (confirmed !== null) {
             setDoc(confirmed)
             setDraft(JSON.parse(JSON.stringify(confirmed.values ?? {})))
+            invalidateConfigCaches()
             setNote('已保存，插件已重新加载。')
             setTimeout(() => { void loadHealth() }, 2500)
           } else {
@@ -4686,6 +4776,11 @@ window.__ModuleLoader__.load({
       const patch = changed()
       const dirty = Object.keys(patch).length > 0
       const volatileKeys = Object.keys(doc.fields ?? {}).filter((key) => doc.fields[key] === 'volatile')
+      // TICKET-071: a mixed group applies some subfields live. Say which, or the
+      // page tells the user to reload for a change that already took effect.
+      const liveLabels = Object.keys(doc.liveSubfields ?? {})
+        .flatMap((key) => (doc.liveSubfields[key] ?? []).map((sub) => `${key}.${sub}`))
+      const instantLabels = [...volatileKeys, ...liveLabels]
       const status = health === null
         ? '状态：读取中…'
         : health.ok === true
@@ -4726,7 +4821,7 @@ window.__ModuleLoader__.load({
               setError('')
             },
           }, '还原'),
-          h('span', { style: SET_S.note }, note !== '' ? note : (dirty ? '有未保存的改动。' : `保存后立即生效的字段：${volatileKeys.join('、') || '无'}`))),
+          h('span', { style: SET_S.note }, note !== '' ? note : (dirty ? '有未保存的改动。' : `保存后立即生效的字段：${instantLabels.join('、') || '无'}`))),
         error === '' ? null : h('div', { style: SET_S.error }, error))
     }
 
