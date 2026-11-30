@@ -66,9 +66,29 @@
 
 全量：**582 例 / 582 通过**（53 个测试文件）。
 
-### 4.2 真机
+### 4.2 真实日志重放（不是真机，但是真数据）
 
-待装机后确认：设置 → 浏览器面板 → 底部「花费」区块出现四张卡；跑一次 `browser_open` + `browser_snapshot` 后点「刷新」，②的浏览器行计数增加；`GET /dsh-agent-browser/usage`（带 discovery token）返回同一份快照。
+设置页的刷新按钮没法由 agent 点（面板隐藏时 `browser_eval` 报 `approval_required`、桥的 token 每进程随机且只经 discovery 下发给面板），所以「数字会动」这条改用**真实会话日志重放**来证：`tools/probe/usage-replay.mjs <session.v4.jsonl.zstd>` 用多帧 zstd 解压在跑的会话日志、把每个事件喂进真正的 `createUsageMeter`，同时用 `request/header` 里真正发出去的 `tools` 数组反查固定成本（如果 `schemaChars` 漂了，这里立刻对不上）。
+
+本会话实测（2026-11-30，9600+ 事件 / 1500+ 步）：
+
+```text
+all tools        60 tools, 72506 chars
+browser_*        20 tools, 32637 chars = 45.0% of all tool text
+web_*            2 tools, 566 chars
+meter agrees     yes
+steps            1526 (schemas sent ~50,667,778 chars)
+calls            browser 27, web 11
+result text      browser 7643 chars, web 69747 chars
+browser          steps 27, fresh 129410, cacheRead 3407360, output 13034
+web              steps 11, fresh 22306, cacheRead 1439616, output 8000
+```
+
+三条值得记的结论：①计量器对固定成本的算法与 wire 完全一致（`meter agrees yes`），且 45.0% 这个数在真实日志上是可复现的，不是估的；②`both` 槽为 0，说明这份日志里没有一步同时用了两族，也说明「不双计」不是靠运气——单测里用合成事件覆盖了那条路径；③联网搜索的**注入文本**（69,747 字符）比浏览器的（7,643 字符）大一个数量级，而浏览器的**整步用量**更大（27 步 / 340 万缓存读）——这正是三个口径必须分开列的理由，合成一个数会把两种完全不同的开销抹平。
+
+### 4.3 真机待确认
+
+设置 → 浏览器面板 → 底部「花费」区块出现四张卡；跑一次 `browser_open` + `browser_snapshot` 后点「刷新」，②的浏览器行计数增加；`GET /dsh-agent-browser/usage`（带 discovery token）返回同一份快照。
 
 ## 5. 不做
 
@@ -86,4 +106,5 @@
 - [x] 文案明示「搜索接口内部调用未统计」与「本进程启动以来」
 - [x] 打包清单与 `files` 加入 `usage.js`，`check-docs` 的宿主模块计数同步为 19
 - [x] 单测 16 例（usage 14 + 路由 2）+ 页面渲染 1 例，全量 582/582
+- [x] 真实日志重放：`tools/probe/usage-replay.mjs` 对在跑的会话验证固定成本 45.0% 可复现、`both` 槽不双计（见 §4.2）
 - [ ] 真机：设置页看到「花费」，跑一次浏览器操作后数字增长（待装机确认）
