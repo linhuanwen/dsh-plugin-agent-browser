@@ -203,7 +203,7 @@ const specCount = fs.readdirSync(path.join(ROOT, 'docs/spec')).filter((name) => 
 if (missingIndex === 0) ok(`docs 索引覆盖：${indexed} 篇文档（cases/tickets 支持区间行，decisions 用自身索引）全部可查，spec ${specCount} 篇`)
 
 /* ---------------- E. 相对链接 ---------------- */
-const linkFiles = ['README.md', 'dist/dsh-plugin-agent-browser/README.md']
+const linkFiles = ['README.md', 'README.en.md', 'dist/dsh-plugin-agent-browser/README.md']
 for (const dir of ['design', 'spec', 'decisions', 'cases', 'research', 'tickets', 'release']) {
   for (const name of fs.readdirSync(path.join(ROOT, 'docs', dir))) {
     if (name.endsWith('.md')) linkFiles.push(`docs/${dir}/${name}`)
