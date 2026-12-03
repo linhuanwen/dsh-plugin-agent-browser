@@ -92,6 +92,12 @@ export function createTimeline(options = {}) {
         file: entry?.file === undefined ? null : oneLine(entry.file, 260),
         bytes: Number.isInteger(entry?.bytes) ? entry.bytes : null,
         ms: Number.isFinite(entry?.ms) ? Math.max(0, Math.round(entry.ms)) : null,
+        // TICKET-075: a `handoff` entry carries the panel's whole digest. It is
+        // already capped by the panel and is only read back by a human or the
+        // model, so it is stored as-is instead of being flattened to one line.
+        data: entry?.data === undefined || entry.data === null || typeof entry.data !== 'object'
+          ? null
+          : entry.data,
       }
       entries.push(stored)
       if (entries.length > capacity) entries.splice(0, entries.length - capacity)

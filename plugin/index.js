@@ -210,6 +210,35 @@ export const Config = z.object({
   })
     .default({})
     .description('How far a cancellation propagates (TICKET-066).'),
+
+  handoff: z.object({
+    // TICKET-075: hot because every handback reads it; a changed length applies
+    // to the next digest without a reload.
+    enabled: z.boolean()
+      .default(DEFAULTS.handoff.enabled)
+      .description('When the user hands control back, leave a digest with the browser_snapshot header: what changed, what the human did, and the URL. Off restores the 2.3.x one-line summary.')
+      .volatile(),
+    maxChars: z.natural()
+      .default(DEFAULTS.handoff.maxChars)
+      .description('Character budget for that digest, 120–1500 (clamped). Lines are dropped from least to most useful; URL and hint always stay.')
+      .volatile(),
+  })
+    .default({})
+    .description('The handoff digest the panel leaves when the user hands control back (TICKET-075).'),
+
+  resume: z.object({
+    // TICKET-076: `disk` is a schema-level placeholder; this release stores the
+    // target list in process memory and `off` reproduces 2.3.1 exactly.
+    mode: z.string()
+      .default(DEFAULTS.resume.mode)
+      .description('What the panel reopens after it remounts: memory (targets the host still holds), off (start blank, the 2.3.1 behaviour), or disk (accepted for a future release; currently behaves like memory).')
+      .volatile(),
+    ttlHours: z.natural()
+      .default(DEFAULTS.resume.ttlHours)
+      .description('How long a memory resume record stays usable, 1–168 hours. Only a future disk mode persists across a host restart.'),
+  })
+    .default({})
+    .description('Reopen the tabs the host remembers after the panel reloads (TICKET-076).'),
 })
 
 /**

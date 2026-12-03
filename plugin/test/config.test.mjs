@@ -38,6 +38,9 @@ test('an empty row resolves to the 1.1.x behaviour', () => {
     tabs: { parallel: true },
     // TICKET-066: a cancellation reaches the page's running job unless turned off.
     cancel: { pageWork: true },
+    // TICKET-075/076: handoff digests and in-memory resume both ship on.
+    handoff: { enabled: true, maxChars: 600 },
+    resume: { mode: 'memory', ttlHours: 24 },
   })
   assert.deepEqual(settings.bridge, DEFAULTS.bridge)
 })
@@ -52,6 +55,35 @@ test('TICKET-064 group: multi-tab reads default to parallel and can be serialize
   assert.deepEqual(normalizeConfig().tabs, { parallel: true })
   assert.deepEqual(normalizeConfig({ tabs: { parallel: false } }).tabs, { parallel: false })
   assert.deepEqual(normalizeConfig({ tabs: null }).tabs, { parallel: true })
+})
+
+test('TICKET-075 group: the handoff digest ships on at 600 characters', () => {
+  assert.deepEqual(normalizeConfig().handoff, { enabled: true, maxChars: 600 })
+  assert.deepEqual(normalizeConfig({ handoff: { enabled: false } }).handoff, { enabled: false, maxChars: 600 })
+  assert.equal(normalizeConfig({ handoff: { maxChars: 100 } }).handoff.maxChars, 120)
+  assert.equal(normalizeConfig({ handoff: { maxChars: 9_000 } }).handoff.maxChars, 1_500)
+  assert.throws(() => normalizeConfig({ handoff: { maxChars: 'long' } }), /handoff\.maxChars/)
+})
+
+test('TICKET-075 group: volatile fields arrive as getters in the live loader', () => {
+  // The host hands `handoff.enabled` / `handoff.maxChars` over as volatile
+  // getters, exactly like `trigger.mode`; normalizing the wrapper object as a
+  // number rejected the plugin on load (the `{}` incident).
+  const settings = normalizeConfig({
+    handoff: { enabled: { get: () => false }, maxChars: { get: () => 900 } },
+  })
+  assert.deepEqual(settings.handoff, { enabled: false, maxChars: 900 })
+})
+
+test('TICKET-076 group: resume is memory-only by default and refuses an unknown mode', () => {
+  assert.deepEqual(normalizeConfig().resume, { mode: 'memory', ttlHours: 24 })
+  assert.deepEqual(normalizeConfig({ resume: { mode: 'off' } }).resume, { mode: 'off', ttlHours: 24 })
+  // `disk` is accepted by the schema as a future placeholder; this release
+  // stores targets in memory either way.
+  assert.equal(normalizeConfig({ resume: { mode: 'disk' } }).resume.mode, 'disk')
+  assert.throws(() => normalizeConfig({ resume: { mode: 'always' } }), /resume\.mode/)
+  assert.throws(() => normalizeConfig({ resume: { ttlHours: 0 } }), /resume\.ttlHours/)
+  assert.throws(() => normalizeConfig({ resume: { ttlHours: 200 } }), /resume\.ttlHours/)
 })
 
 test('a missing or null group falls back to its defaults', () => {

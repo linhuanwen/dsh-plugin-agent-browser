@@ -76,6 +76,7 @@ async function loadPage(config) {
   const React = createReact()
   const source = await readFile(CLIENT, 'utf8')
   let registration
+  const calls = []
   const json = (body) => ({ ok: true, status: 200, json: async () => body })
   const sandbox = {
     window: {
@@ -84,8 +85,9 @@ async function loadPage(config) {
       location: { href: 'http://127.0.0.1:0/' },
     },
     console,
-    fetch: async (url) => {
+    fetch: async (url, init = {}) => {
       const target = String(url)
+      calls.push({ target, init })
       if (target.startsWith('/agent-browser/discovery') || target.includes('/agent-browser/discovery')) {
         return json({ ok: true, mark: 'dsh-plugin-agent-browser/1', port: 4321, token: 'test-token', origin: 'http://127.0.0.1:4321' })
       }
@@ -151,7 +153,7 @@ async function loadPage(config) {
   })
   const page = slots.find(({ spec }) => spec.name === 'settings.section')
   assert.notEqual(page, undefined, 'no settings.section registration')
-  return { React, page }
+  return { React, page, calls }
 }
 
 /** Collect every row key (`label` elements carry the field path) and group title. */
@@ -278,6 +280,34 @@ test('saving from the page succeeds and reports the outcome', async () => {
   assert.equal(errorLine, null, `saving reported an error: ${errorLine === null ? '' : JSON.stringify(errorLine.children)}`)
   const note = find(tree, (node) => node.type === 'span' && typeof node.children === 'string' && node.children.startsWith('已保存'))
   assert.notEqual(note, undefined, 'a successful save must say so in the status line')
+})
+
+/**
+ * TICKET-076: the one destructive control on the resume group has to reach the
+ * host's clear route, not just render.
+ */
+test('the settings page clears resume records through POST /resume', async () => {
+  const config = {}
+  const settings = normalizeConfig(config)
+  const values = snapshotConfig(config, settings)
+  const { React, page, calls } = await loadPage({ values, fields: CONFIG_FIELDS })
+  React.render(page.Component)
+  React.flush()
+  await settle()
+  await settle()
+  let tree = React.render(page.Component)
+
+  const clear = find(tree, (node) => node.type === 'button' && node.children === '清除恢复记录')
+  assert.notEqual(clear, undefined, 'the resume group must offer 清除恢复记录')
+  await clear.props.onClick()
+  await settle()
+
+  const call = calls.find((entry) => entry.target.includes('/resume') && entry.init?.method === 'POST')
+  assert.notEqual(call, undefined, 'clicking the button must POST /resume')
+  assert.deepEqual(JSON.parse(call.init.body), { clear: true })
+  tree = React.render(page.Component)
+  const note = find(tree, (node) => node.type === 'span' && typeof node.children === 'string' && node.children.startsWith('已清除'))
+  assert.notEqual(note, undefined, 'the page must report how many records were cleared')
 })
 
 /**

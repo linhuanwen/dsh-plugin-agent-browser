@@ -104,6 +104,21 @@ export const DEFAULTS = Object.freeze({
   static: Object.freeze({
     maxBytes: 32 * 1024 * 1024,
   }),
+  handoff: Object.freeze({
+    // TICKET-075: the digest the panel leaves when the user hands control back.
+    // 600 is the measured fit for one URL, a handful of changed elements, the
+    // human's actions and one console/network tail; 120 is the floor at which a
+    // long URL and a click still survive.
+    enabled: true,
+    maxChars: 600,
+  }),
+  resume: Object.freeze({
+    // TICKET-076: after the panel remounts, reopen the tabs the host still knows
+    // about. `disk` is a schema-level placeholder for a later release; this one
+    // always stores targets in process memory. `off` reproduces 2.3.1.
+    mode: 'memory',
+    ttlHours: 24,
+  }),
 })
 
 /**
@@ -145,6 +160,15 @@ function natural(value, fallback, name) {
     throw new TypeError(`agent-browser config: ${name} must be a non-negative integer, got ${JSON.stringify(value)}`)
   }
   return value
+}
+
+/** Reject anything that is not an integer inside an inclusive range. */
+function bounded(value, fallback, name, low, high) {
+  const number = natural(value, fallback, name)
+  if (number < low || number > high) {
+    throw new TypeError(`agent-browser config: ${name} must be between ${low} and ${high}, got ${JSON.stringify(value)}`)
+  }
+  return number
 }
 
 /** Reject anything that is not a non-empty string. */
@@ -191,7 +215,7 @@ function oneOf(value, fallback, allowed, name) {
  * than coerced. The schema normally catches those first — this is the second
  * line of defence for a config assembled by hand in a test or a probe.
  * @param {object} [config] - the loader row's `config`.
- * @returns {{ bridge: object, limits: object, downloads: object, static: object, sessions: object, searchFallback: object, approvals: object, dialogs: object, feedback: object, tabs: object, cancel: object, trigger: object }}
+ * @returns {{ bridge: object, limits: object, downloads: object, static: object, sessions: object, searchFallback: object, approvals: object, dialogs: object, feedback: object, tabs: object, cancel: object, handoff: object, resume: object, trigger: object }}
  */
 export function normalizeConfig(config = {}) {
   const row = config ?? {}
@@ -258,6 +282,16 @@ export function normalizeConfig(config = {}) {
     },
     cancel: {
       pageWork: flag(readField(row.cancel?.pageWork, DEFAULTS.cancel.pageWork), DEFAULTS.cancel.pageWork, 'cancel.pageWork'),
+    },
+    handoff: {
+      enabled: flag(readField(row.handoff?.enabled, DEFAULTS.handoff.enabled), DEFAULTS.handoff.enabled, 'handoff.enabled'),
+      // Clamped rather than refused: a slightly wrong number must still leave a
+      // usable digest, and the panel reads this on every handback.
+      maxChars: Math.min(1500, Math.max(120, natural(readField(row.handoff?.maxChars, DEFAULTS.handoff.maxChars), DEFAULTS.handoff.maxChars, 'handoff.maxChars'))),
+    },
+    resume: {
+      mode: oneOf(readField(row.resume?.mode, DEFAULTS.resume.mode), DEFAULTS.resume.mode, ['memory', 'disk', 'off'], 'resume.mode'),
+      ttlHours: bounded(row.resume?.ttlHours, DEFAULTS.resume.ttlHours, 'resume.ttlHours', 1, 168),
     },
   }
 }

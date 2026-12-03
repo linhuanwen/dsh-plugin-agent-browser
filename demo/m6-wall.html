@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Just a moment...</title>
+<style>
+  body { font: 15px/1.6 system-ui, sans-serif; margin: 32px; max-width: 720px; color: #1c2733; }
+  #challenge-stage { border: 1px solid #d9a441; background: #fff8e6; padding: 14px 16px; border-radius: 8px; }
+  h1 { margin-top: 28px; }
+  button { padding: 6px 12px; margin: 4px 4px 4px 0; }
+  .card { border: 1px solid #d5dde6; border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+  label { display: block; margin-top: 16px; }
+  input { padding: 5px 8px; width: 260px; }
+</style>
+</head>
+<body>
+  <div id="challenge-stage" role="region" aria-label="安全验证">
+    <strong>安全验证</strong>
+    <p>请确认你是真人后继续。这个页面仅用于 M6 真机验收，不会提交任何数据。</p>
+  </div>
+
+  <h1>文档中心</h1>
+  <p>下面这些控件用来制造“人接管期间页面发生了变化”。</p>
+
+  <button id="add-card" type="button">添加卡片</button>
+  <button id="add-link" type="button">添加链接</button>
+  <div id="list"></div>
+
+  <label>邮箱 <input id="email" type="email" aria-label="邮箱" placeholder="you@example.com"></label>
+
+  <script>
+    let n = 0
+    document.getElementById('add-card').addEventListener('click', () => {
+      n += 1
+      const card = document.createElement('div')
+      card.className = 'card'
+      card.textContent = `新卡片 ${n}`
+      document.getElementById('list').appendChild(card)
+    })
+    document.getElementById('add-link').addEventListener('click', () => {
+      const link = document.createElement('a')
+      link.href = '#detail'
+      link.textContent = '查看详情'
+      document.getElementById('list').appendChild(link)
+    })
+  </script>
+</body>
+</html>

@@ -105,9 +105,41 @@ function detectSource() {
   return readFileSync(new URL('./inject/detect.js', import.meta.url), 'utf8')
 }
 
-/** One line telling the agent what a handed-back page looks like. */
+/**
+ * One line telling the agent what a handed-back page looks like.
+ *
+ * TICKET-075: `takeDigest` may return the old string or a `{ v, text, data }`
+ * object, because the panel and the host are separately loaded. Only the text
+ * belongs in the snapshot header; the full data lives in the timeline.
+ */
 function digestLine(digest) {
-  return digest === '' ? '' : `\n\nWhile you were away: ${digest}`
+  const text = typeof digest === 'string'
+    ? digest
+    : (typeof digest?.text === 'string' ? digest.text : '')
+  return text === '' ? '' : `\n\nWhile you were away: ${text}`
+}
+
+/**
+ * One line telling the agent whether the panel came back (TICKET-076).
+ *
+ * The restore is best effort: when it fails the page is blank, and a blank
+ * snapshot with no explanation reads as a broken tool. `resumed` travels with
+ * the first result after the panel remounts only.
+ * @param {{ resumed?: unknown, resume_failed?: unknown, resume_reason?: unknown }} value
+ * @returns {string} an empty string, or a leading pair of newlines and one line.
+ */
+function resumeLine(value) {
+  if (value?.resumed === true) {
+    return '\n\nPage restored after the panel reloaded; form values, scroll position '
+      + 'and POST state were not restored.'
+  }
+  if (value?.resume_failed === true) {
+    const reason = typeof value?.resume_reason === 'string' && value.resume_reason !== ''
+      ? value.resume_reason
+      : 'navigation_failed'
+    return `\n\nPage could not be restored (${reason}); the panel is blank.`
+  }
+  return ''
 }
 
 /** A short human-readable size, for the snapshot header. */
@@ -524,6 +556,13 @@ export function browserSnapshotTool(ctx, bridge, options = {}) {
           },
           networkTotal: { type: 'integer' },
           digest: { type: 'string' },
+          digestData: {
+            type: 'object',
+            description: 'Structured v2 handoff digest (what changed, human actions, console/network tails). Only present when the panel left one; browser_timeline also records it.',
+          },
+          resumed: { type: 'boolean' },
+          resume_failed: { type: 'boolean' },
+          resume_reason: { type: 'string' },
           image: {
             type: 'object',
             properties: {
@@ -554,7 +593,7 @@ export function browserSnapshotTool(ctx, bridge, options = {}) {
         const dialogs = dialogNote(value)
         const consoled = consoleNote(value)
         const networked = networkNote(value)
-        const blocks = [{ type: 'text', text: `${header}\n${value?.text ?? ''}${footer}${warned}${dialogs}${networked}${consoled}${digestLine(String(value?.digest ?? ''))}` }]
+        const blocks = [{ type: 'text', text: `${header}\n${value?.text ?? ''}${footer}${warned}${dialogs}${networked}${consoled}${digestLine(value?.digest)}${resumeLine(value)}` }]
         if (value?.image) blocks.push({ type: 'image', attachment: value.image })
         return blocks
       },
@@ -594,6 +633,18 @@ export function browserSnapshotTool(ctx, bridge, options = {}) {
         }
         planned = planSnapshot(result.lines, { maxChars, from: planFrom })
       }
+      // TICKET-075: `takeDigest` may return the old string or the v2
+      // `{ v, text, data }` object. The tool result keeps the string contract
+      // (`digest`) so output validation stays stable, and carries the full
+      // structure separately for the timeline entry below.
+      const digest = bridge.takeDigest(sessionId)
+      const digestText = typeof digest === 'string'
+        ? digest
+        : (typeof digest?.text === 'string' ? digest.text : '')
+      const digestData = digest !== null && typeof digest === 'object'
+        && digest.data !== null && typeof digest.data === 'object'
+        ? digest.data
+        : null
       const value = {
         url: typeof result?.url === 'string' ? result.url : '',
         title: typeof result?.title === 'string' ? result.title : '',
@@ -613,7 +664,17 @@ export function browserSnapshotTool(ctx, bridge, options = {}) {
         nodes: planned !== null ? result.lines.length : Number.isInteger(result?.nodeCount) ? result.nodeCount : 0,
         visited: Number.isInteger(result?.visited) ? result.visited : 0,
         ms: Number.isInteger(result?.ms) ? result.ms : 0,
-        digest: bridge.takeDigest(sessionId),
+        digest: digestText,
+        ...(digestData !== null ? { digestData } : {}),
+        ...(result?.resumed === true ? { resumed: true } : {}),
+        ...(result?.resume_failed === true
+          ? {
+            resume_failed: true,
+            resume_reason: typeof result?.resume_reason === 'string' && result.resume_reason !== ''
+              ? result.resume_reason
+              : 'navigation_failed',
+          }
+          : {}),
       }
       if (result?.detection?.hit === true) {
         value.needs_human = true
@@ -4241,6 +4302,10 @@ export function browserTimelineTool(timeline) {
                 file: { type: 'string' },
                 bytes: { type: 'integer' },
                 ms: { type: 'integer' },
+                data: {
+                  type: 'object',
+                  description: 'For a handoff entry: the full digest the panel left (changed elements, human actions, console/network tails).',
+                },
               },
               required: ['seq', 'at', 'tool', 'ok'],
             },
@@ -4290,6 +4355,7 @@ export function browserTimelineTool(timeline) {
           ...(typeof entry.file === 'string' && entry.file !== '' ? { file: entry.file } : {}),
           ...(Number.isInteger(entry.bytes) ? { bytes: entry.bytes } : {}),
           ...(Number.isInteger(entry.ms) ? { ms: entry.ms } : {}),
+          ...(entry.data !== null && typeof entry.data === 'object' ? { data: entry.data } : {}),
         })),
       }
     },
@@ -5022,6 +5088,47 @@ export function createTools(ctx, bridge, sites, policy = {}) {
               bytes: Number.isInteger(value?.bytes) ? value.bytes : null,
               ms: Date.now() - startedAt,
             })
+            // TICKET-075: the snapshot header only carries the one-line text, so
+            // the structured half of the handoff gets its own entry. It is
+            // recorded beside the snapshot that consumed it, not instead of it.
+            const digestData = value?.digestData
+            if (digestData !== null && typeof digestData === 'object') {
+              timeline.record({
+                tool: 'handoff',
+                session,
+                ok: true,
+                effect: null,
+                code: null,
+                summary: typeof value?.digest === 'string' ? value.digest : '',
+                url: typeof value?.url === 'string' && value.url !== '' ? value.url : null,
+                data: digestData,
+              })
+            }
+            // TICKET-076: whether the panel could reopen its tabs is worth a
+            // line of its own, beside the tool that happened to carry the flag.
+            if (value?.resumed === true) {
+              timeline.record({
+                tool: 'resume',
+                session,
+                ok: true,
+                effect: null,
+                code: null,
+                summary: 'loaded',
+                url: typeof value?.url === 'string' && value.url !== '' ? value.url : null,
+              })
+            } else if (value?.resume_failed === true) {
+              timeline.record({
+                tool: 'resume',
+                session,
+                ok: false,
+                effect: null,
+                code: 'resume_failed',
+                summary: typeof value?.resume_reason === 'string' && value.resume_reason !== ''
+                  ? value.resume_reason
+                  : 'navigation_failed',
+                url: null,
+              })
+            }
           }
           return value
         } catch (error) {

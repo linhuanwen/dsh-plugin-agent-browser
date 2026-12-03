@@ -9,10 +9,10 @@
 `dsh-plugin-agent-browser` · DSH 桌面端插件 · [English](README.en.md)
 
 <p>
-  <img alt="version 2.3.1" src="https://img.shields.io/badge/version-2.3.1-2563eb?style=flat-square" />
+  <img alt="version 2.4.0" src="https://img.shields.io/badge/version-2.4.0-2563eb?style=flat-square" />
   <img alt="DSH 0.2.2 - 0.3.0" src="https://img.shields.io/badge/DSH-0.2.2%20~%200.3.0-1d4ed8?style=flat-square" />
   <img alt="20 tools" src="https://img.shields.io/badge/tools-20-0f766e?style=flat-square" />
-  <img alt="587 tests passed" src="https://img.shields.io/badge/tests-587%20passed-16a34a?style=flat-square" />
+  <img alt="635 tests passed" src="https://img.shields.io/badge/tests-635%20passed-16a34a?style=flat-square" />
   <img alt="platform Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-475569?style=flat-square" />
   <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-0284c7?style=flat-square" />
 </p>
@@ -77,7 +77,7 @@ DSH 桌面端本来就能开网页：你点开、你操作。这个插件补的�
 
 ```text
 plugin_manager action: install_bundle
-                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-2.3.1.tgz
+                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-2.4.0.tgz
 ```
 
 ### 3. 开面板，然后说一句话
@@ -101,7 +101,7 @@ plugin_manager action: install_bundle
 | **验证墙不硬闯** | 检测到 Cloudflare、reCAPTCHA、滑块这类验证页就停下，把控制权交给你；你过完再交还，Agent 会收到一段「你不在时发生了什么」的摘要 |
 | **证据落盘** | 截图默认拼接整页，下载件落盘，两者都带尺寸 / 字节数 / sha256，能直接当报告附件 |
 | **失败不毁现场** | 导航失败自动退回上一页，错误里带 `nav_dns` / `nav_cert` / `nav_blocked` 等具体原因；错误页上不会返回空树假成功 |
-| **工程化底座** | 动态端口 + 每进程令牌、21 个稳定错误码、取消、策略接缝、587 个单测 |
+| **工程化底座** | 动态端口 + 每进程令牌、21 个稳定错误码、取消、策略接缝、635 个单测 |
 
 ## 什么时候该开面板
 
@@ -359,13 +359,13 @@ client 半 · 侧栏 tab / 四态徽章 / 三张工具卡片 / <webview>
 | [决策记录](docs/decisions/README.md) | 13 篇：通道选型、为什么不用 CDP、动态端口与令牌、首次写动作确认、后台触发硬规则、联网形态开关、花费三口径…… |
 | [取证与验收](docs/cases) | 41 篇：探针结果、快照引擎、接管、打包、spec 审计、五套案例集 |
 | [ticket 列表](docs/tickets) | 74 张，含失败模式与验收证据（索引见 [`docs/README.md`](docs/README.md)） |
-| [发布说明](docs/release/release-notes-2.3.1.md) | 各版本产物、行为变化、未验证项、回滚 |
+| [发布说明](docs/release/release-notes-2.4.0.md) | 各版本产物、行为变化、未验证项、回滚 |
 | [工作区日志](PROGRESS.md) | 开发期进度、踩坑、下一步 |
 
 ## 仓库结构
 
 ```
-plugin/         插件源码 —— 20 个工具、快照引擎、桥、守卫、注入脚本，以及 53 个测试文件
+plugin/         插件源码 —— 20 个工具、快照引擎、桥、守卫、注入脚本，以及 57 个测试文件
 dist/           打包产物 —— 可安装的 tgz、装机版 README、cordis.patch.yml
 demo/           本地测试夹具 —— V2/V3/V4 直接跑的那几个文件
 tools/          工程工具 —— pack（打包）、check-docs（文档一致性）、audit（全项目审计）、testsite（本地测试站）、case-run（案例探针）、probe（取证脚本）
@@ -378,7 +378,7 @@ screenshots/    运行截图 —— 案例证据与复跑留档
 仓库是纯 JS，**没有构建步骤**；插件源码在 `plugin/`，发布产物在 `dist/`。
 
 ```bash
-# 单测（587 例 / 53 个文件）
+# 单测（635 例 / 57 个文件）
 node --test --test-timeout=60000 plugin/test/*.test.mjs
 
 # 打包 tgz

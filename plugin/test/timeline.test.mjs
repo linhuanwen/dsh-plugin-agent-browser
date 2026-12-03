@@ -153,3 +153,145 @@ test('createTools records real calls, including the failure code the model recei
   await lazily.execute({ limit: 5 }, EXEC)
   assert.equal(tools.timeline.size, before)
 })
+
+test('a v2 handoff digest prints its text and keeps its data in the timeline', async () => {
+  const data = {
+    v: 2,
+    changed: { added: [{ role: 'heading', name: 'B' }], removed: [], total: 1 },
+    user: { clicks: [], typed: [] },
+    console: { count: 0, last: '' },
+    network: { count: 0, last: '' },
+    hint: '',
+  }
+  const bridge = {
+    async request(_sessionId, type) {
+      assert.equal(type, 'snapshot')
+      return { url: 'https://example.com/b', title: 'B', text: '- page "B" url=https://example.com/b', refCount: 0, nodes: 1 }
+    },
+    takeDigest() {
+      return { v: 2, text: 'B · https://example.com/b', data }
+    },
+  }
+  const sites = {
+    async ensure() {
+      return { url: 'http://127.0.0.1:1', root: '.', port: 1, token: 't' }
+    },
+  }
+  const tools = createTools({}, bridge, sites, { activation: 'auto', limits: {}, downloads: {} })
+  const snapshot = tools.find((tool) => tool.name === 'browser_snapshot')
+
+  const value = await snapshot.execute({}, EXEC)
+  assert.equal(typeof value.digest, 'string')
+  assert.equal(value.digest, 'B · https://example.com/b')
+  assert.deepEqual(value.digestData, data)
+  const text = snapshot.output.render({}, value)[0].text
+  assert.match(text, /While you were away: B · https:\/\/example\.com\/b/)
+  assert.doesNotMatch(text, /\[object Object\]/)
+
+  const [handoff] = tools.timeline.list({ tool: 'handoff' })
+  assert.equal(handoff.ok, true)
+  assert.equal(handoff.summary, 'B · https://example.com/b')
+  assert.deepEqual(handoff.data, data)
+})
+
+test('a restored page says so in the snapshot header', async () => {
+  const bridge = {
+    async request() {
+      return {
+        url: 'https://example.com/a',
+        title: 'A',
+        text: '- page "A" url=https://example.com/a',
+        refCount: 0,
+        nodes: 1,
+        resumed: true,
+      }
+    },
+    takeDigest() {
+      return ''
+    },
+  }
+  const sites = {
+    async ensure() {
+      return { url: 'http://127.0.0.1:1', root: '.', port: 1, token: 't' }
+    },
+  }
+  const tools = createTools({}, bridge, sites, { activation: 'auto', limits: {}, downloads: {} })
+  const snapshot = tools.find((tool) => tool.name === 'browser_snapshot')
+  const value = await snapshot.execute({}, EXEC)
+  const text = snapshot.output.render({}, value)[0].text
+  assert.match(text, /Page restored after the panel reloaded/)
+  assert.match(text, /form values, scroll position and POST state were not restored/)
+
+  const [resume] = tools.timeline.list({ tool: 'resume' })
+  assert.equal(resume.ok, true)
+  assert.equal(resume.summary, 'loaded')
+})
+
+test('a failed restore says why the panel is blank', async () => {
+  const bridge = {
+    async request() {
+      return {
+        url: '',
+        title: '',
+        text: '',
+        refCount: 0,
+        nodes: 0,
+        resume_failed: true,
+        resume_reason: 'navigation_failed',
+      }
+    },
+    takeDigest() {
+      return ''
+    },
+  }
+  const sites = {
+    async ensure() {
+      return { url: 'http://127.0.0.1:1', root: '.', port: 1, token: 't' }
+    },
+  }
+  const tools = createTools({}, bridge, sites, { activation: 'auto', limits: {}, downloads: {} })
+  const snapshot = tools.find((tool) => tool.name === 'browser_snapshot')
+  const value = await snapshot.execute({}, EXEC)
+  const text = snapshot.output.render({}, value)[0].text
+  assert.match(text, /Page could not be restored \(navigation_failed\); the panel is blank/)
+
+  const [resume] = tools.timeline.list({ tool: 'resume' })
+  assert.equal(resume.ok, false)
+  assert.equal(resume.code, 'resume_failed')
+})
+
+test('a handback and a restore on the same call keep both lines and both entries', async () => {
+  const data = { v: 2, changed: { added: [], removed: [], total: 0 } }
+  const bridge = {
+    async request() {
+      return {
+        url: 'https://example.com/a',
+        title: 'A',
+        text: '- page "A" url=https://example.com/a',
+        refCount: 0,
+        nodes: 1,
+        resumed: true,
+      }
+    },
+    takeDigest() {
+      return { v: 2, text: 'A · https://example.com/a', data }
+    },
+  }
+  const sites = {
+    async ensure() {
+      return { url: 'http://127.0.0.1:1', root: '.', port: 1, token: 't' }
+    },
+  }
+  const tools = createTools({}, bridge, sites, { activation: 'auto', limits: {}, downloads: {} })
+  const snapshot = tools.find((tool) => tool.name === 'browser_snapshot')
+
+  const text = snapshot.output.render({}, await snapshot.execute({}, EXEC))[0].text
+  assert.ok(
+    text.indexOf('While you were away:') < text.indexOf('Page restored after the panel reloaded'),
+    'the handoff summary comes before the restore note',
+  )
+
+  const entries = tools.timeline.list()
+  assert.deepEqual(entries.slice(0, 2).map((entry) => entry.tool), ['resume', 'handoff'])
+  assert.equal(entries[1].data.v, 2)
+})

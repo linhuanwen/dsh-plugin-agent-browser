@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 78
+    const CLIENT_REV = 79
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -456,6 +456,114 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Tell the host which tabs this panel is showing (TICKET-076).
+     *
+     * A remount destroys the panel but not the host, so the host needs its own
+     * memory of the tab strip to hand back. Reporting is trailing and throttled:
+     * opening a tab and then loading it in it is one state, not two.
+     */
+    const targetReportTimers = new Map()
+
+    // --- target-report-begin (extracted verbatim by plugin/test/target.test.mjs)
+    /**
+     * Read the tab strip just before reporting it (TICKET-076).
+     *
+     * `tab.url` is a cache seeded when the guest mounts, so straight after a
+     * navigation it still says `about:blank`. Refreshing first is what keeps the
+     * host from remembering an empty strip and restoring nothing.
+     * @param {object | null} store
+     * @returns {Promise<Array<{id:string,url:string,title:string,active:boolean}>>}
+     */
+    async function targetTabs(store) {
+      if (store === null || store.destroyed === true) return []
+      try {
+        await store.refreshUrls()
+      } catch {
+        // A guest that cannot answer keeps its last known address; the filter
+        // below still drops tabs that never had one.
+      }
+      if (store.destroyed === true) return []
+      return store.snapshot().tabs
+        .filter((tab) => typeof tab.url === 'string' && tab.url !== '')
+        .slice(0, 5)
+        .map((tab) => ({ id: tab.id, url: tab.url, title: tab.title, active: tab.active }))
+    }
+    // --- target-report-end
+
+    /** Queue one target report for a store; a report already queued wins. */
+    function scheduleTargetReport(store) {
+      if (store === null || store.destroyed === true) return
+      const sessionId = store.sessionId
+      if (targetReportTimers.has(sessionId)) return
+      const timer = setTimeout(() => {
+        targetReportTimers.delete(sessionId)
+        void targetTabs(store).then((tabs) => {
+          if (store.destroyed === true) return undefined
+          return callHost('/target', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ session: sessionId, at: Date.now(), tabs }),
+          })
+        }).catch((error) => {
+          report('target report failed', { error: String(error?.message ?? error) })
+        })
+      }, 500)
+      targetReportTimers.set(sessionId, timer)
+    }
+
+    /**
+     * First command result after a panel remount carries the restore outcome
+     * (TICKET-076), then the mark is gone: a later snapshot must not claim the
+     * page was just restored.
+     */
+    const resumeMarkers = new Map()
+
+    // --- resume-plan-begin (extracted verbatim by plugin/test/resume.test.mjs)
+    /**
+     * Pick the tabs worth reopening from a `/resume` answer (TICKET-076).
+     *
+     * The host already filters schemes, but a record can outlive a policy change
+     * or carry a hand-edited address; only http(s) can be handed to a guest.
+     * The active tab is the one to open now, the rest are listed lazily.
+     * @param {unknown} tabs - `tabs` from `GET /resume`.
+     * @returns {{ active: object | null, others: Array<object> }} the plan.
+     */
+    function planResume(tabs) {
+      const usable = []
+      for (const raw of Array.isArray(tabs) ? tabs : []) {
+        if (raw === null || typeof raw !== 'object') continue
+        let url = ''
+        try {
+          const parsed = new URL(String(raw.url ?? ''))
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') url = parsed.href
+        } catch (error) {
+          url = ''
+        }
+        if (url === '') continue
+        usable.push({
+          id: typeof raw.id === 'string' ? raw.id : '',
+          url,
+          title: typeof raw.title === 'string' ? raw.title : '',
+          active: raw.active === true,
+        })
+      }
+      if (usable.length === 0) return { active: null, others: [] }
+      const active = usable.find((tab) => tab.active === true) ?? usable[0]
+      return { active, others: usable.filter((tab) => tab !== active) }
+    }
+    // --- resume-plan-end
+
+    /** Add `resumed`/`resume_failed` to one settle payload, once. */
+    function withResumeMark(sessionId, payload) {
+      const marker = resumeMarkers.get(sessionId)
+      if (marker === undefined) return payload
+      resumeMarkers.delete(sessionId)
+      return marker === 'resumed'
+        ? { ...payload, resumed: true }
+        : { ...payload, resume_failed: true, resume_reason: marker }
+    }
+
+    /**
      * Answer one permission prompt.
      *
      * `clientVisible` is the honesty bit: a hidden panel cannot claim a human
@@ -645,6 +753,8 @@ window.__ModuleLoader__.load({
       feedbackConfigCache = null
       tabsConfigCache = null
       cancelConfigCache = null
+      handoffConfigCache = null
+      resumeConfigCache = null
       report('config caches dropped', { generation: configGeneration })
     }
 
@@ -703,6 +813,73 @@ window.__ModuleLoader__.load({
 
     /** Cancellation policy from the host config, fetched once (TICKET-066). @type {null | { pageWork: boolean }} */
     let cancelConfigCache = null
+
+    /** Handoff policy from the host config, fetched once (TICKET-075). @type {null | { enabled: boolean, maxChars: number }} */
+    let handoffConfigCache = null
+
+    /**
+     * Read the handoff policy (TICKET-075).
+     *
+     * `handoff.enabled=false` restores the 2.3.x one-line digest; `maxChars` is
+     * the character budget the builder clamps to 120–1500. Unreadable config
+     * means "on with 600": a missing summary must never look like a broken
+     * handback.
+     * @returns {Promise<{ enabled: boolean, maxChars: number }>} resolved policy.
+     */
+    async function handoffConfig() {
+      if (handoffConfigCache !== null) return handoffConfigCache
+      try {
+        const response = await callHost('/config')
+        const raw = Number(response?.values?.handoff?.maxChars)
+        handoffConfigCache = {
+          enabled: response?.values?.handoff?.enabled !== false,
+          maxChars: Number.isFinite(raw) ? Math.min(1500, Math.max(120, Math.floor(raw))) : 600,
+        }
+      } catch (error) {
+        handoffConfigCache = { enabled: true, maxChars: 600 }
+      }
+      return handoffConfigCache
+    }
+
+    /** Resume policy from the host config, fetched once (TICKET-076). @type {null | { mode: 'memory'|'disk'|'off' }} */
+    let resumeConfigCache = null
+
+    /**
+     * Read what the panel should reopen after a remount (TICKET-076).
+     *
+     * `off` skips the resume lookup entirely; `disk` is a future mode that
+     * behaves like `memory` today. Unreadable config means `memory`: a broken
+     * config read should not throw away a page the user was looking at.
+     * @param {boolean} [force] - ignore the cache; a remount must see a setting
+     *   changed while the panel was closed (TICKET-076 V7).
+     * @returns {Promise<{ mode: string }>} resolved policy.
+     */
+    async function resumeConfig(force = false) {
+      if (!force && resumeConfigCache !== null) return resumeConfigCache
+      try {
+        const response = await callHost('/config')
+        const mode = response?.values?.resume?.mode
+        resumeConfigCache = { mode: mode === 'off' || mode === 'disk' || mode === 'memory' ? mode : 'memory' }
+      } catch (error) {
+        resumeConfigCache = { mode: 'memory' }
+      }
+      return resumeConfigCache
+    }
+
+    /** `inject/snapshot.js` source, fetched once: the host owns the file. */
+    let snapshotSourceCache = ''
+
+    /** Fetch the snapshot traversal source once per panel. @returns {Promise<string>} */
+    async function snapshotSource() {
+      if (snapshotSourceCache !== '') return snapshotSourceCache
+      try {
+        const response = await callHost('/source?name=snapshot')
+        snapshotSourceCache = String(response?.source ?? '')
+      } catch (error) {
+        snapshotSourceCache = ''
+      }
+      return snapshotSourceCache
+    }
 
     /**
      * Read the cancellation policy (TICKET-066).
@@ -861,6 +1038,419 @@ window.__ModuleLoader__.load({
       return `${title} · ${url} · ${refs} refs · ${first.trim().slice(0, 120)}`.trim()
     }
 
+    // --- handoff-digest-begin (extracted verbatim by plugin/test/handoff.test.mjs)
+    /**
+     * Build the v2 handoff digest: what changed while the human held the panel.
+     *
+     * Snapshot lines are `- <role> "<name>" [ref=eN] …`, so an element's identity
+     * is exactly `(role, name)`: refs renumber on every snapshot and must never
+     * be compared. The `- page "…" url=…` header is skipped because URL and
+     * title have their own fields, and subtracting multisets keeps two identical
+     * buttons from cancelling each other out.
+     *
+     * @param {{url?:string,title?:string,text?:string}|null} baseline - snapshot taken when the human took over.
+     * @param {{url?:string,title?:string,text?:string}|null} after - snapshot taken at hand-back.
+     * @param {{clicks?:Array<object>,typed?:Array<object>}} [ops] - what the human touched.
+     * @param {{now?:number}} [options] - `now` keeps the test deterministic.
+     * @returns {{text: string, data: object}} the rendered line and its data.
+     */
+    function buildHandoffDigest(baseline, after, ops, options) {
+      const lines = (snapshot) => String(snapshot?.text ?? '').split('\n')
+      const elements = (snapshot) => {
+        const found = []
+        for (const raw of lines(snapshot)) {
+          const match = /^- ([a-z][a-z0-9-]*)(?: ("(?:[^"\\]|\\.)*"))?/.exec(raw.trim())
+          if (match === null) continue
+          const role = match[1]
+          if (role === 'page' || role === 'continued') continue
+          let name = ''
+          if (match[2] !== undefined) {
+            try {
+              name = String(JSON.parse(match[2]))
+            } catch (error) {
+              name = match[2].slice(1, -1)
+            }
+          }
+          found.push({ role, name })
+        }
+        return found
+      }
+      const keyOf = (item) => `${item.role}\u0000${item.name}`
+      const count = (items) => {
+        const counts = new Map()
+        for (const item of items) counts.set(keyOf(item), (counts.get(keyOf(item)) ?? 0) + 1)
+        return counts
+      }
+      /** Items in `items` left over after cancelling one-for-one against `other`. */
+      const subtract = (items, other) => {
+        const used = new Map()
+        const left = []
+        for (const item of items) {
+          const key = keyOf(item)
+          const seen = used.get(key) ?? 0
+          if (seen < (other.get(key) ?? 0)) {
+            used.set(key, seen + 1)
+            continue
+          }
+          left.push(item)
+        }
+        return left
+      }
+      const before = elements(baseline)
+      const now = elements(after)
+      // A snapshot the panel never got is not an empty page: treating it as one
+      // would report the whole document as "added". Say the baseline is missing
+      // and keep only what is still true — where the page is and what the human
+      // touched.
+      const comparable = baseline !== null && typeof baseline === 'object'
+      const removedAll = comparable ? subtract(before, count(now)) : []
+      const addedAll = comparable ? subtract(now, count(before)) : []
+      // The data keeps a sample, the total keeps the truth: `changed.total` is
+      // what the toast and the "N more" suffix count, while the timeline entry
+      // carries the whole digest for anyone who needs every entry.
+      const sample = (items) => items.slice(0, 8)
+      const removed = sample(removedAll)
+      const added = sample(addedAll)
+      const urlFrom = comparable ? String(baseline?.url ?? '') : ''
+      const urlTo = String(after?.url ?? '')
+      const titleFrom = comparable ? String(baseline?.title ?? '') : ''
+      const titleTo = String(after?.title ?? '')
+      // A record only ever carries an identity. The capture layer passes the
+      // DOM type along so a password field can be refused here as well: the
+      // panel must never put input into the transcript, even by accident.
+      const clicks = (Array.isArray(ops?.clicks) ? ops.clicks : [])
+        .filter((click) => click && typeof click.role === 'string' && typeof click.name === 'string')
+        .slice(0, 5)
+        .map((click) => ({
+          role: click.role,
+          name: click.name,
+          ...(Number.isFinite(click.x) ? { x: Math.round(click.x) } : {}),
+          ...(Number.isFinite(click.y) ? { y: Math.round(click.y) } : {}),
+        }))
+      const typed = (Array.isArray(ops?.typed) ? ops.typed : [])
+        .filter((entry) => entry
+          && typeof entry.role === 'string'
+          && typeof entry.name === 'string'
+          && entry.password !== true
+          && entry.type !== 'password')
+        .slice(0, 3)
+        .map((entry) => ({ role: entry.role, name: entry.name }))
+      const consoleInfo = {
+        count: Number.isFinite(options?.console?.count) ? Math.max(0, Math.trunc(options.console.count)) : 0,
+        last: typeof options?.console?.last === 'string' ? options.console.last.slice(0, 120) : '',
+      }
+      const networkInfo = {
+        count: Number.isFinite(options?.network?.count) ? Math.max(0, Math.trunc(options.network.count)) : 0,
+        last: typeof options?.network?.last === 'string' ? options.network.last.slice(0, 120) : '',
+      }
+      const hint = options?.hint === 'needs_human' || options?.hint === 'continue'
+        ? options.hint
+        : (comparable ? '' : 'continue')
+      const data = {
+        v: 2,
+        at: Number.isFinite(options?.now) ? options.now : Date.now(),
+        awayMs: Number.isFinite(options?.awayMs) ? Math.max(0, Math.trunc(options.awayMs)) : 0,
+        url: { from: urlFrom, to: urlTo, changed: urlFrom !== urlTo },
+        title: { from: titleFrom, to: titleTo, changed: titleFrom !== titleTo },
+        changed: { added, removed, total: addedAll.length + removedAll.length },
+        user: { clicks, typed },
+        console: consoleInfo,
+        network: networkInfo,
+        hint,
+      }
+      // The caps below are per item, so one long URL cannot eat the whole line
+      // budget before the changes get a chance; the total cap then drops whole
+      // lines, cheapest first. URL, title and hint are never dropped.
+      const truncate = (value, limit) => {
+        const text = String(value ?? '')
+        return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+      }
+      const items = []
+      const item = (text, rank) => items.push({ text, rank })
+      if (!comparable) item('baseline unavailable: showing the address and human actions only', 0)
+      if (data.title.changed) item(`title: "${truncate(titleFrom, 80)}" → "${truncate(titleTo, 80)}"`, 0)
+      if (!comparable) item(`url: ${truncate(urlTo, 160)}`, 0)
+      else if (data.url.changed) item(`url: ${truncate(urlFrom, 160)} → ${truncate(urlTo, 160)}`, 0)
+      for (const entry of added) item(`+ ${entry.role} "${truncate(entry.name, 40)}"`, 5)
+      for (const entry of removed) item(`- ${entry.role} "${truncate(entry.name, 40)}"`, 5)
+      for (const click of clicks) {
+        const at = click.x === undefined || click.y === undefined ? '' : ` at ${click.x},${click.y}`
+        item(`clicked ${click.role} "${truncate(click.name, 32)}"${at}`, 4)
+      }
+      for (const entry of typed) item(`typed ${entry.role} "${truncate(entry.name, 32)}"`, 3)
+      if (consoleInfo.count > 0) {
+        item(`console: ${consoleInfo.count} entries; last: ${truncate(consoleInfo.last, 80)}`, 2)
+      }
+      if (networkInfo.count > 0) {
+        item(`network: ${networkInfo.count} requests; last: ${truncate(networkInfo.last, 80)}`, 1)
+      }
+      if (hint !== '') item(`hint: ${truncate(hint, 60)}`, 0)
+      const cap = Math.max(120, Number.isFinite(options?.maxChars) ? Math.trunc(options.maxChars) : 600)
+      const render = () => items.map((entry) => entry.text).join('\n')
+      const suffixFor = (count) => `\n(+${count} more in browser_timeline)`
+      let text = render()
+      const dropped = []
+      while (text.length > cap || (dropped.length > 0 && text.length + suffixFor(dropped.length).length > cap)) {
+        // Lowest rank present; ties drop the tail, which is why a long change
+        // list loses its last entries rather than its first.
+        let rank = Infinity
+        for (const entry of items) if (entry.rank > 0 && entry.rank < rank) rank = entry.rank
+        if (rank === Infinity) break
+        let index = -1
+        for (let at = items.length - 1; at >= 0; at -= 1) {
+          if (items[at].rank === rank) {
+            index = at
+            break
+          }
+        }
+        dropped.push(items[index].text)
+        items.splice(index, 1)
+        text = render()
+      }
+      if (dropped.length > 0) {
+        const suffix = suffixFor(dropped.length)
+        if (text.length + suffix.length <= cap) text += suffix
+      }
+      // Rank-0 lines cannot be dropped, but a pathological title or address can
+      // still exceed a tiny budget. Shrink the longest one (never the hint), so
+      // the address stays readable and the total stays inside the cap.
+      for (let guard = 0; guard < 12 && text.length > cap; guard += 1) {
+        // Shrink the title/notice first: the address is the one line the agent
+        // always needs, so it only gets shortened once nothing else is left.
+        let index = -1
+        let length = 24
+        for (let pass = 0; pass < 2 && index === -1; pass += 1) {
+          for (let at = 0; at < items.length; at += 1) {
+            if (items[at].rank !== 0 || items[at].text.startsWith('hint:')) continue
+            const isUrl = items[at].text.startsWith('url:')
+            if (pass === 0 && isUrl) continue
+            if (items[at].text.length > length) {
+              length = items[at].text.length
+              index = at
+            }
+          }
+        }
+        if (index === -1) break
+        items[index].text = truncate(items[index].text, Math.max(24, length - (text.length - cap) - 1))
+        text = render()
+      }
+      // A hint alone is not a change. Spec §5.1: when nothing moved, the line
+      // is `no visible change` even if the caller passed `hint: continue`.
+      const noVisibleChange = comparable
+        && added.length === 0 && removed.length === 0
+        && clicks.length === 0 && typed.length === 0
+        && consoleInfo.count === 0 && networkInfo.count === 0
+        && !data.url.changed && !data.title.changed
+      if (noVisibleChange || items.length === 0) text = 'no visible change'
+      return { text, data }
+    }
+    // --- handoff-digest-end
+
+    // --- handoff-capture-begin (extracted verbatim by plugin/test/handoff.test.mjs)
+    /**
+     * TICKET-075: the private bookkeeping behind one handback.
+     *
+     * Deliberately separate from the digest builder: capturing needs a guest and
+     * a timer, while deciding what to say is pure. The baseline is a full
+     * snapshot (for the diff), the human's actions are an identity-only trail,
+     * and the console/network tails are read without draining the buffers the
+     * next `browser_snapshot` is going to report.
+     */
+    const handoffMemory = new Map()
+
+    /** Resolve `promise` or reject after `ms`; never leaves a timer behind. */
+    function handoffDeadline(promise, ms) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('handoff capture timed out')), ms)
+        Promise.resolve(promise).then(
+          (value) => { clearTimeout(timer); resolve(value) },
+          (error) => { clearTimeout(timer); reject(error) },
+        )
+      })
+    }
+
+    /**
+     * Install the in-page recorder for the human's clicks and typing.
+     *
+     * Main frame only (`evaluate` runs in the top document); identity only, so a
+     * password field is dropped here as well as in the builder; 32 entries is
+     * enough for "what did they do while I was away" and bounds a stray page
+     * that synthesises events.
+     */
+    const HANDOFF_COLLECTOR = `(() => {
+      if (window.__dshHandoffOps) return true
+      const state = { items: [] }
+      window.__dshHandoffOps = state
+      const roleOf = (el) => {
+        if (!el || !el.tagName) return ''
+        const explicit = typeof el.getAttribute === 'function' ? el.getAttribute('role') : ''
+        if (explicit) return String(explicit)
+        const tag = String(el.tagName).toLowerCase()
+        const map = { a: 'link', button: 'button', input: 'textbox', textarea: 'textbox', select: 'combobox', img: 'img' }
+        return map[tag] || tag
+      }
+      const nameOf = (el) => {
+        if (!el) return ''
+        const attr = (key) => {
+          try {
+            const value = el.getAttribute && el.getAttribute(key)
+            return typeof value === 'string' ? value.trim() : ''
+          } catch (error) { return '' }
+        }
+        const tag = String(el.tagName || '').toLowerCase()
+        const raw = attr('aria-label') || attr('placeholder') || attr('title') || attr('alt')
+          || (tag === 'input' || tag === 'textarea' ? attr('name') : '')
+          || (typeof el.innerText === 'string' ? el.innerText.trim() : '')
+          || (typeof el.textContent === 'string' ? el.textContent.trim() : '')
+        return raw.slice(0, 80)
+      }
+      const push = (entry) => {
+        if (state.items.length >= 32) return
+        state.items.push(entry)
+      }
+      document.addEventListener('pointerdown', (event) => {
+        if (!event || event.isTrusted !== true) return
+        const el = event.target
+        push({
+          kind: 'click',
+          role: roleOf(el),
+          name: nameOf(el),
+          x: Math.round(Number(event.clientX) || 0),
+          y: Math.round(Number(event.clientY) || 0),
+        })
+      }, true)
+      document.addEventListener('input', (event) => {
+        if (!event || event.isTrusted !== true) return
+        const el = event.target
+        const tag = String(el && el.tagName || '').toLowerCase()
+        const type = String(el && el.type || '').toLowerCase()
+        if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') return
+        if (tag === 'input' && type === 'password') return
+        const role = roleOf(el)
+        const name = nameOf(el)
+        const at = Date.now()
+        if (state.lastTyped === role + '\u0000' + name && at - state.lastTypedAt < 800) return
+        state.lastTyped = role + '\u0000' + name
+        state.lastTypedAt = at
+        push({ kind: 'typed', role, name, type, password: type === 'password' })
+      }, true)
+      return true
+    })()`
+
+    /** Read the recorder's trail and forget it; the return is JSON-decoded. */
+    const HANDOFF_READ_OPS = `(() => {
+      const state = window.__dshHandoffOps
+      const items = state && Array.isArray(state.items) ? state.items.slice(0, 32) : []
+      try { delete window.__dshHandoffOps } catch (error) {}
+      return items
+    })()`
+
+    /** Counts and tails without draining what the next snapshot will report. */
+    const HANDOFF_READ_TAIL = `(() => {
+      const consoleList = Array.isArray(window.__dshConsole) ? window.__dshConsole : []
+      const networkList = Array.isArray(window.__dshNetwork) ? window.__dshNetwork : []
+      const last = networkList.length > 0 ? networkList[networkList.length - 1] : null
+      const consoleLast = consoleList.length > 0 && consoleList[consoleList.length - 1]
+        ? String(consoleList[consoleList.length - 1].text || '') : ''
+      return {
+        consoleCount: consoleList.length,
+        consoleLast: consoleLast,
+        networkCount: typeof window.__dshNetCount === 'number' ? window.__dshNetCount : networkList.length,
+        networkLast: last ? String(last.error || last.url || '') : ''
+      }
+    })()`
+
+    /**
+     * Take the baseline the next handback diffs against.
+     *
+     * Best effort and short: this runs while the person is already doing
+     * something, so a slow traversal is abandoned rather than making the panel
+     * feel stuck. No context, no usage, no toast — it is panel-private.
+     * @param {object} guest - the active tab's guest.
+     * @param {string} sessionId - which conversation's memory to fill.
+     * @param {string} source - the snapshot traversal source.
+     * @param {{ maxChars?: number, timeoutMs?: number }} [options] - test seams.
+     * @returns {Promise<boolean>} whether a snapshot was captured.
+     */
+    async function captureHandoffBaseline(guest, sessionId, source, options = {}) {
+      if (guest === null || typeof guest !== 'object' || typeof guest.snapshot !== 'function') return false
+      try { await guest.evaluate(HANDOFF_COLLECTOR) } catch (error) { /* the diff still works without the trail */ }
+      const at = Date.now()
+      let snapshot = null
+      try {
+        snapshot = await handoffDeadline(
+          guest.snapshot({ source, maxChars: options.maxChars ?? 4000, includeImage: false }),
+          options.timeoutMs ?? 800,
+        )
+      } catch (error) {
+        snapshot = null
+      }
+      handoffMemory.set(sessionId, { at, snapshot })
+      return snapshot !== null
+    }
+
+    /**
+     * Snapshot the page again, read the human trail, and build the digest.
+     *
+     * The returned object is the exact `{ text, data }` the handback reports; a
+     * missing baseline or an unreachable page degrades to URL + human actions
+     * instead of throwing, because the agent still needs to know the
+     * conversation resumed.
+     * @param {object} guest - the active tab's guest.
+     * @param {string} sessionId - which conversation's memory to consume.
+     * @param {{ source?: string, maxChars?: number, hint?: string, timeoutMs?: number, now?: number }} [options] - seams.
+     * @returns {Promise<{ text: string, data: object }>} the digest.
+     */
+    async function takeHandoffDigest(guest, sessionId, options = {}) {
+      const memory = handoffMemory.get(sessionId) ?? null
+      const started = Date.now()
+      let after = null
+      let snapshotFailed = false
+      try {
+        after = await handoffDeadline(
+          guest.snapshot({ source: options.source, maxChars: 1200, includeImage: false }),
+          options.timeoutMs ?? 900,
+        )
+      } catch (error) {
+        snapshotFailed = true
+      }
+      if (snapshotFailed) after = null
+      let ops = null
+      let tail = null
+      try { ops = await guest.evaluate(HANDOFF_READ_OPS) } catch (error) { ops = null }
+      try { tail = await guest.evaluate(HANDOFF_READ_TAIL) } catch (error) { tail = null }
+      if (after === null || typeof after !== 'object') {
+        after = {
+          url: typeof guest.url === 'function' ? guest.url() : '',
+          title: typeof guest.title === 'function' ? guest.title() : '',
+          text: '',
+        }
+      }
+      const clicks = []
+      const typed = []
+      for (const entry of Array.isArray(ops) ? ops : []) {
+        if (entry === null || typeof entry !== 'object') continue
+        if (entry.kind === 'typed') typed.push(entry)
+        else clicks.push(entry)
+      }
+      const result = buildHandoffDigest(
+        snapshotFailed ? null : (memory === null ? null : memory.snapshot),
+        after,
+        { clicks, typed },
+        {
+          maxChars: options.maxChars,
+          hint: options.hint,
+          awayMs: memory === null ? 0 : Math.max(0, started - memory.at),
+          console: tail === null ? undefined : { count: tail.consoleCount, last: tail.consoleLast },
+          network: tail === null ? undefined : { count: tail.networkCount, last: tail.networkLast },
+          now: options.now,
+        },
+      )
+      handoffMemory.delete(sessionId)
+      return result
+    }
+    // --- handoff-capture-end
+
     /**
      * Run a `tabs` command: panel bookkeeping, no page is touched.
      *
@@ -891,7 +1481,7 @@ window.__ModuleLoader__.load({
         const view = store.snapshot()
         result = { action, tabs: view.tabs, active: view.active }
       } else if (action === 'switch') {
-        const tab = store.activate(tabId)
+        const tab = await store.activate(tabId)
         if (tab === null) {
           throw new Error(`tab_not_found: there is no tab "${tabId}" in this panel. `
             + 'Call browser_tabs({ action: "list" }) and use an id from that answer.')
@@ -908,7 +1498,7 @@ window.__ModuleLoader__.load({
         setState({ note: 'Cancelled' })
         return
       }
-      await settle(command.id, { ok: true, result })
+      await settle(command.id, { ok: true, result: withResumeMark(store.sessionId, result) })
       setState({ note: 'Ready', url: store.activeGuest()?.url?.() ?? state.url })
     }
 
@@ -1084,7 +1674,7 @@ window.__ModuleLoader__.load({
           dropped()
           return
         }
-        await settle(command.id, { ok: true, result })
+        await settle(command.id, { ok: true, result: withResumeMark(sessionId, result) })
         setState({ note: 'Ready', url: guest.url() })
       } catch (error) {
         if (cancelledIds.delete(command.id)) {
@@ -1096,11 +1686,11 @@ window.__ModuleLoader__.load({
         // TICKET-013: a failed open also reports where it tried to go and whether
         // the previous page came back; the host classifies the failure from it.
         const navigation = error?.navigation
-        await settle(command.id, {
+        await settle(command.id, withResumeMark(sessionId, {
           ok: false,
           error: String(error?.message ?? error),
           ...(navigation === null || typeof navigation !== 'object' ? {} : { navigation }),
-        })
+        }))
         setState({ note: String(error?.message ?? error) })
       } finally {
         running.delete(command.id)
@@ -3103,6 +3693,7 @@ window.__ModuleLoader__.load({
      * panel effect and destroyed with it, while the tab list the user sees is a
      * snapshot (`snapshot()`) pushed through `onChange`.
      */
+    // --- tab-store-begin (extracted verbatim by plugin/test/tab-store.test.mjs)
     class TabStore {
       /**
        * @param {string} sessionId - the agent session this panel drives.
@@ -3116,6 +3707,15 @@ window.__ModuleLoader__.load({
         this.hooks = hooks
         /** @type {Array<{ id: string, guest: Guest, slot: HTMLElement, title: string, url: string }>} */
         this.tabs = []
+        /**
+         * Tabs the host remembered from before a remount (TICKET-076).
+         *
+         * Listed by `snapshot()` from the first paint, but a webview is only
+         * created when someone switches to one: a restored background tab that
+         * is never looked at must cost nothing.
+         * @type {Array<{ id: string, url: string, title: string }>}
+         */
+        this.pending = []
         this.activeId = ''
         this.seq = 0
         this.destroyed = false
@@ -3123,21 +3723,56 @@ window.__ModuleLoader__.load({
 
       /** What the panel and the agent see: ids, titles, the active one. */
       snapshot() {
-        return {
-          tabs: this.tabs.map((tab) => {
-            const url = typeof tab.url === 'string' ? tab.url : ''
-            const blank = url === '' || url.startsWith('about:blank')
-            const titled = typeof tab.title === 'string' && tab.title !== ''
-              && !tab.title.startsWith('about:blank')
-            return {
-              id: tab.id,
-              title: titled ? tab.title : (blank ? '新标签页' : url),
-              url: blank ? '' : url,
-              active: tab.id === this.activeId,
-            }
-          }),
-          active: this.activeId,
+        const tabs = this.tabs.map((tab) => {
+          const url = typeof tab.url === 'string' ? tab.url : ''
+          const blank = url === '' || url.startsWith('about:blank')
+          const titled = typeof tab.title === 'string' && tab.title !== ''
+            && !tab.title.startsWith('about:blank')
+          return {
+            id: tab.id,
+            title: titled ? tab.title : (blank ? '新标签页' : url),
+            url: blank ? '' : url,
+            active: tab.id === this.activeId,
+          }
+        })
+        for (const tab of this.pending) {
+          tabs.push({
+            id: tab.id,
+            title: tab.title !== '' ? tab.title : tab.url,
+            url: tab.url,
+            active: false,
+            restored: false,
+          })
         }
+        return { tabs, active: this.activeId }
+      }
+
+      /**
+       * List one more tab from a resume record without opening it (TICKET-076).
+       *
+       * Silently refuses past MAX_TABS: a restore is a convenience, and the
+       * panel must not fail to boot because a record carries one tab too many.
+       * @param {{ id?: unknown, url?: unknown, title?: unknown }} entry - what the host remembered.
+       * @returns {{ id: string, url: string, title: string } | null} the queued tab, or null.
+       */
+      addPending(entry = {}) {
+        const url = typeof entry?.url === 'string' ? entry.url : ''
+        if (url === '' || this.destroyed) return null
+        if (this.tabs.length + this.pending.length >= MAX_TABS) return null
+        let id = typeof entry?.id === 'string' ? entry.id : ''
+        if (id === '' || this.tabById(id) !== null || this.pending.some((tab) => tab.id === id)) {
+          id = `t${++this.seq}`
+        }
+        const numbered = /^t(\d+)$/.exec(id)
+        if (numbered !== null) this.seq = Math.max(this.seq, Number(numbered[1]))
+        const tab = {
+          id,
+          url,
+          title: typeof entry?.title === 'string' ? entry.title : '',
+        }
+        this.pending.push(tab)
+        this.changed()
+        return tab
       }
 
       /**
@@ -3200,15 +3835,22 @@ window.__ModuleLoader__.load({
       /**
        * Create a tab (a guest on `about:blank`), mount it in its own slot and
        * make it active. Throws `tab_limit: …` past MAX_TABS.
+       *
+       * Remembered-but-not-opened tabs count toward the limit, so a restore can
+       * never push the panel past what the user could open by hand.
+       * @param {string} [wantedId] - keep a remembered id when reopening one tab.
        * @returns {Promise<object>} the new tab struct.
        */
-      async create() {
+      async create(wantedId = '') {
         if (this.destroyed) throw new Error('the browser panel went away while opening a tab')
-        if (this.tabs.length >= MAX_TABS) {
+        if (this.tabs.length + this.pending.length >= MAX_TABS) {
           throw new Error(`tab_limit: the panel already holds ${MAX_TABS} tabs. `
             + 'Close one with browser_tabs({ action: "close", tab }) and try again.')
         }
-        const id = `t${++this.seq}`
+        let id = typeof wantedId === 'string' ? wantedId : ''
+        if (id === '' || this.tabById(id) !== null) id = `t${++this.seq}`
+        const numbered = /^t(\d+)$/.exec(id)
+        if (numbered !== null) this.seq = Math.max(this.seq, Number(numbered[1]))
         const slot = document.createElement('div')
         slot.setAttribute('data-dsh-tab', id)
         slot.style.cssText = 'position:absolute;inset:0;display:none'
@@ -3236,14 +3878,43 @@ window.__ModuleLoader__.load({
           throw new Error('the browser panel went away while opening a tab')
         }
         tab.url = guest.url()
-        this.activate(id)
+        await this.activate(id)
         return tab
       }
 
-      /** Show one tab's slot and hide the others; no-op for an unknown id. */
-      activate(id) {
+      /**
+       * Show one tab's slot and hide the others; no-op for an unknown id.
+       *
+       * A remembered tab is created here on first switch, so the panel lists it
+       * from the first paint without paying for a webview (TICKET-076). A failed
+       * open keeps it in the list so the user can try again.
+       * @param {string} id
+       * @returns {Promise<object | null>} the tab now on screen, or null.
+       */
+      async activate(id) {
         const tab = this.tabs.find((entry) => entry.id === id)
-        if (tab === undefined) return null
+        if (tab === undefined) {
+          const at = this.pending.findIndex((entry) => entry.id === id)
+          if (at < 0) return null
+          const entry = this.pending[at]
+          this.pending.splice(at, 1)
+          let opened
+          try {
+            opened = await this.create(entry.id)
+            opened.url = entry.url
+            if (entry.title !== '') opened.title = entry.title
+            await opened.guest.load(entry.url)
+          } catch (error) {
+            if (opened !== undefined) this.drop(opened)
+            this.pending.splice(Math.min(at, this.pending.length), 0, entry)
+            this.changed()
+            throw new Error(`tab_not_found: the remembered tab "${id}" could not be reopened `
+              + `(${String(error?.message ?? error)}). It is still in the list; try again.`)
+          }
+          opened.url = opened.guest.url()
+          this.changed()
+          return opened
+        }
         if (this.activeId === id && tab.slot.style.display === 'block') return tab
         this.activeId = id
         for (const entry of this.tabs) entry.slot.style.display = entry.id === id ? 'block' : 'none'
@@ -3263,6 +3934,12 @@ window.__ModuleLoader__.load({
        * @returns {Promise<object>} the closed tab struct.
        */
       async close(id) {
+        const pendingAt = this.pending.findIndex((entry) => entry.id === id)
+        if (pendingAt >= 0) {
+          const [entry] = this.pending.splice(pendingAt, 1)
+          this.changed()
+          return { id: entry.id, url: entry.url, title: entry.title }
+        }
         const tab = this.tabs.find((entry) => entry.id === id)
         if (tab === undefined) {
           throw new Error(`tab_not_found: there is no tab "${id}" in this panel. `
@@ -3274,7 +3951,7 @@ window.__ModuleLoader__.load({
         this.drop(tab)
         if (wasActive) {
           const next = this.tabs[Math.min(at, this.tabs.length - 1)]
-          if (next !== undefined) this.activate(next.id)
+          if (next !== undefined) await this.activate(next.id)
         }
         return tab
       }
@@ -3297,8 +3974,10 @@ window.__ModuleLoader__.load({
       async destroyAll() {
         this.destroyed = true
         for (const tab of [...this.tabs]) this.drop(tab)
+        this.pending = []
       }
     }
+    // --- tab-store-end
 
     /**
      * Give up on a guest call that never answers.
@@ -3640,6 +4319,7 @@ window.__ModuleLoader__.load({
       const addressInputRef = React.useRef(null)
       const [address, setAddress] = React.useState('')
       const [failure, setFailure] = React.useState(null)
+      const [resumed, setResumed] = React.useState(false)
       const [busy, setBusy] = React.useState(false)
       /**
        * Tab strip view, pushed by the store: `{ tabs: [...], active }`.
@@ -3799,7 +4479,10 @@ window.__ModuleLoader__.load({
         let live = true
         const store = new TabStore(sessionId, hostRef.current, {
           onChange: (next) => {
-            if (live) setTabs(next)
+            if (live) {
+              setTabs(next)
+              scheduleTargetReport(store)
+            }
           },
           onNav: (next) => { if (live) setNav(next) },
         })
@@ -3816,7 +4499,15 @@ window.__ModuleLoader__.load({
           queues.set(key, next.then(() => undefined, () => undefined))
           return next
         }
+        let ready = false
         const runner = (command) => {
+          // While the panel is restoring its tabs there is no active guest yet;
+          // parking the command here is what makes it run against the restored
+          // page instead of failing as "no tab" (TICKET-076).
+          if (!ready) {
+            deferCommand(sessionId, command)
+            return
+          }
           if (command.type === 'tabs') {
             return runTabCommand(store, command).catch((error) => failCommand(command, error))
           }
@@ -3835,25 +4526,33 @@ window.__ModuleLoader__.load({
                 return
               }
               await runCommand(tab.guest, command, sessionId)
+              scheduleTargetReport(store)
             })()
           }
           const requested = typeof command.params?.tab === 'string' ? command.params.tab.trim() : ''
-          const target = requested === '' ? store.activeTab() : store.tabById(requested)
-          if (target === null) {
-            return failCommand(command, new Error(requested === ''
-              ? 'the browser panel has no tab yet (it is still starting); retry in a moment.'
-              : `tab_not_found: there is no tab "${requested}" in this panel. `
-                + 'Call browser_tabs({ action: "list" }) and use an id from that answer.'))
-          }
-          return tabsConfig().then((policy) => {
+          return (async () => {
+            let target = requested === '' ? store.activeTab() : store.tabById(requested)
+            if (target === null && requested !== '') {
+              // The tab may be remembered from before a remount; opening it now
+              // is what makes its id usable by the tools (TICKET-076).
+              target = await store.activate(requested).catch(() => null)
+            }
+            if (target === null) {
+              return failCommand(command, new Error(requested === ''
+                ? 'the browser panel has no tab yet (it is still starting); retry in a moment.'
+                : `tab_not_found: there is no tab "${requested}" in this panel. `
+                  + 'Call browser_tabs({ action: "list" }) and use an id from that answer.'))
+            }
+            const policy = await tabsConfig()
             const key = policy.parallel === false ? `session:${sessionId}` : `tab:${target.id}`
             return enqueue(key, async () => {
               // Pointing needs the tab in front of the person, or the highlight
               // is drawn on a page nobody can see.
-              if (command.type === 'pick' && target.id !== store.activeId) store.activate(target.id)
+              if (command.type === 'pick' && target.id !== store.activeId) await store.activate(target.id)
               await runCommand(target.guest, command, sessionId)
+              scheduleTargetReport(store)
             })
-          })
+          })()
         }
         runner.isLive = () => {
           const guest = store.activeGuest()
@@ -3875,24 +4574,84 @@ window.__ModuleLoader__.load({
           })
           .catch(() => undefined)
 
-        store.create()
-          .then((tab) => {
+        /** Finish a mount that has a tab to show, and release parked commands. */
+        const panelReady = (tab) => {
+          if (!live) return
+          ready = true
+          setFailure(null)
+          setTabs(store.snapshot())
+          setZoom(tab.guest.zoom)
+          setNav(tab.guest.historyState())
+          const queued = deferred.get(sessionId) ?? []
+          deferred.delete(sessionId)
+          report('panel ready', {
+            session: short(sessionId),
+            deferred: queued.length,
+            tabs: store.tabs.length,
+            pending: store.pending.length,
+          })
+          for (const command of queued) void runner(command)
+        }
+
+        // TICKET-076: a remount asks the host what it was showing, opens the
+        // active tab and lists the rest lazily. Anything unexpected degrades to
+        // one blank tab: the panel must always end up usable.
+        const boot = async () => {
+          let saved = []
+          try {
+            const policy = await resumeConfig(true)
+            if (policy.mode !== 'off') {
+              const record = await callHost(`/resume?session=${encodeURIComponent(sessionId)}`, { timeoutMs: 1_500 })
+              if (Array.isArray(record?.tabs)) {
+                saved = record.tabs.filter((tab) => tab !== null && typeof tab === 'object')
+              }
+            }
+          } catch (error) {
+            report('resume lookup failed', { error: String(error?.message ?? error) })
+          }
+          if (!live) return
+          const plan = planResume(saved)
+          const active = plan.active
+          try {
+            let tab
+            if (active === null) {
+              tab = await store.create()
+            } else {
+              for (const entry of plan.others) store.addPending(entry)
+              tab = await store.create(active.id)
+              tab.url = active.url
+              if (active.title !== '') tab.title = active.title
+              await tab.guest.load(active.url)
+              resumeMarkers.set(sessionId, 'resumed')
+              setResumed(true)
+              report('resume loaded', { session: short(sessionId), tabs: saved.length, url: String(active.url).slice(0, 120) })
+            }
             if (!live) return
-            setFailure(null)
-            setTabs(store.snapshot())
-            setZoom(tab.guest.zoom)
-            setNav(tab.guest.historyState())
+            panelReady(tab)
+          } catch (error) {
+            if (!live) return
+            resumeMarkers.set(sessionId, 'navigation_failed')
+            setResumed(false)
+            report('resume failed', { session: short(sessionId), error: String(error?.message ?? error) })
+            setFailure('Page could not be restored (navigation_failed). '
+              + 'The panel is blank; use the address bar to go somewhere.')
+            try {
+              if (store.tabs.length === 0) await store.create()
+            } catch (ignored) {
+              // Leaving the panel blank is the honest end state here.
+            }
+            if (live) setTabs(store.snapshot())
+            // Commands that arrived while the restore was in flight cannot run:
+            // there is no page. Fail them now rather than park them forever.
+            ready = true
             const queued = deferred.get(sessionId) ?? []
             deferred.delete(sessionId)
-            report('panel ready', { session: short(sessionId), deferred: queued.length, tabs: store.tabs.length })
-            for (const command of queued) void runner(command)
-          })
-          .catch((error) => {
-            if (!live) return
-            report('panel mount failed', { session: short(sessionId), error: String(error?.message ?? error) })
-            setFailure(String(error?.message ?? error))
-            setState({ note: String(error?.message ?? error) })
-          })
+            const failure = new Error('the browser panel could not restore the page, and the panel is blank. '
+              + 'Use the address bar to go somewhere, then retry.')
+            for (const command of queued) void failCommand(command, failure)
+          }
+        }
+        void boot()
 
         return () => {
           live = false
@@ -3914,6 +4673,7 @@ window.__ModuleLoader__.load({
         const guest = guestNow()
         if (guest === null) return
         const url = /^[a-z]+:\/\//i.test(target) ? target : `https://${target}`
+        setResumed(false)
         void guest.load(url).catch((error) => { setFailure(String(error?.message ?? error)) })
       }
 
@@ -3933,6 +4693,7 @@ window.__ModuleLoader__.load({
       const reloadPage = () => {
         const guest = guestNow()
         if (guest === null) return
+        setResumed(false)
         void guest.reloadPage()
       }
 
@@ -3940,6 +4701,7 @@ window.__ModuleLoader__.load({
       const newTab = () => {
         const store = tabsRef.current
         if (store === null) return
+        setResumed(false)
         void store.create()
           .then((tab) => {
             setAddress('')
@@ -3956,11 +4718,18 @@ window.__ModuleLoader__.load({
       const switchTab = (id) => {
         const store = tabsRef.current
         if (store === null) return
-        const tab = store.activate(id)
-        if (tab === null) return
-        setZoom(tab.guest.zoom)
-        setNav(tab.guest.historyState())
-        setAddress(tab.guest.url())
+        setResumed(false)
+        void store.activate(id)
+          .then((tab) => {
+            if (tab === null) return
+            setZoom(tab.guest.zoom)
+            setNav(tab.guest.historyState())
+            setAddress(tab.guest.url())
+          })
+          .catch((error) => {
+            report('switch tab failed', { error: String(error?.message ?? error) })
+            setFailure(String(error?.message ?? error))
+          })
       }
 
       /** Close one tab; the store keeps at least one page alive. */
@@ -4010,19 +4779,47 @@ window.__ModuleLoader__.load({
         void reportPhase(sessionId, 'taken_over', { reason: 'user took over', since: Date.now() })
       }
 
+      // TICKET-075: while the person has the wheel, remember what the page looked
+      // like when it was handed over. Capture is best effort and panel-private.
+      React.useEffect(() => {
+        if (control.phase !== 'taken_over' && control.phase !== 'needs_human') return
+        const guest = guestNow()
+        if (guest === null) return
+        void (async () => {
+          const source = await snapshotSource()
+          if (source === '') return
+          await captureHandoffBaseline(guest, sessionId, source)
+        })()
+      }, [control.phase])
+
       /** Hand it back, and say what the agent missed while it was away. */
       const handBack = async () => {
         const guest = guestNow()
         setBusy(true)
         let digest = ''
+        let digestData
         try {
           if (guest !== null) {
             // The digest is a snapshot, and a snapshot needs the traversal source.
             // It is fetched rather than bundled: the host owns that file, and a
             // copy here would drift from what the tools actually run.
-            const source = String((await callHost('/source?name=snapshot'))?.source ?? '')
-            const result = await guest.snapshot({ source, maxChars: 1_200, includeImage: false })
-            digest = digestOf(result)
+            const policy = await handoffConfig()
+            const source = await snapshotSource()
+            if (policy.enabled && source !== '') {
+              const result = await takeHandoffDigest(guest, sessionId, {
+                source,
+                maxChars: policy.maxChars,
+                hint: control.phase === 'needs_human' ? 'needs_human' : 'continue',
+              })
+              digest = result.text
+              digestData = result.data
+            } else {
+              // Off (or no source): the 2.3.x one-line summary, and no memory to
+              // leak into the next handback.
+              handoffMemory.delete(sessionId)
+              const result = await guest.snapshot({ source, maxChars: 1_200, includeImage: false })
+              digest = digestOf(result)
+            }
           }
         } catch (error) {
           report('handback snapshot failed', { error: String(error?.message ?? error) })
@@ -4030,9 +4827,25 @@ window.__ModuleLoader__.load({
           // the page stands, even if the tree was unavailable.
           digest = [guest?.title?.() ?? '', guest?.url?.() ?? ''].filter((part) => part !== '').join(' · ')
         }
-        setState({ note: 'Ready', url: guest?.url?.() ?? state.url })
         setBusy(false)
-        await reportPhase(sessionId, 'agent', { reason: 'user handed back', since: Date.now(), digest })
+        await reportPhase(sessionId, 'agent', {
+          reason: 'user handed back',
+          since: Date.now(),
+          digest,
+          ...(digestData === undefined ? {} : { digestData }),
+        })
+        // The panel says what the agent is about to read; the header returns to
+        // Ready on its own so the message never becomes permanent furniture.
+        const changedTotal = Number(digestData?.changed?.total)
+        if (digestData === undefined) {
+          setState({ note: 'Ready', url: guest?.url?.() ?? state.url })
+        } else {
+          setState({
+            note: changedTotal > 0 ? `已交还 · 页面变了 ${changedTotal} 处` : '已交还 · 页面没有可见变化',
+            url: guest?.url?.() ?? state.url,
+          })
+          setTimeout(() => setState({ note: 'Ready' }), 3000)
+        }
       }
 
       const takenOver = control.phase === 'taken_over'
@@ -4089,6 +4902,12 @@ window.__ModuleLoader__.load({
             onChange: (event) => { setAddress(event.target.value) },
             onKeyDown: (event) => { if (event.key === 'Enter') go() },
           }),
+          resumed === true
+            ? h('span', {
+                style: S.resumeChip,
+                title: '表单值和滚动位置没有恢复',
+              }, '已恢复')
+            : null,
           h('button', { type: 'button', style: S.button, onClick: go, title: 'Open this address' }, 'Go'),
           h('button', {
             type: 'button',
@@ -4244,6 +5063,7 @@ window.__ModuleLoader__.load({
       tabAdd: { width: 24, height: 24, lineHeight: '22px', padding: 0, fontSize: 14, border: '1px solid #d0d5dd', background: '#fff', color: '#344054', cursor: 'pointer', borderRadius: 6, marginBottom: 2 },
       bar: { display: 'flex', gap: 6, padding: '8px 10px', borderBottom: '1px solid #eaecf0', alignItems: 'center' },
       input: { flex: '1 1 auto', minWidth: 0, height: 28, padding: '0 8px', fontSize: 12, borderRadius: 6, border: '1px solid #d0d5dd', outline: 'none' },
+      resumeChip: { flex: '0 0 auto', height: 20, padding: '0 8px', fontSize: 11, lineHeight: '18px', borderRadius: 999, border: '1px solid #abefc6', background: '#ecfdf3', color: '#067647', whiteSpace: 'nowrap', cursor: 'help' },
       button: { height: 28, padding: '0 10px', fontSize: 12, borderRadius: 6, border: '1px solid #d0d5dd', background: '#fff', color: '#344054', cursor: 'pointer', whiteSpace: 'nowrap' },
       buttonOn: { height: 28, padding: '0 10px', fontSize: 12, borderRadius: 6, border: '1px solid #f79009', background: '#fffaeb', color: '#b54708', cursor: 'pointer', whiteSpace: 'nowrap' },
       badgeRow: { display: 'flex', gap: 8, alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid #f2f4f7' },
@@ -4566,6 +5386,16 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        title: '交还与恢复',
+        hint: '交还时给 Agent 留一段摘要；面板重新加载后按这里的方式把标签恢复回来。两项都立即生效。',
+        fields: [
+          { path: ['handoff', 'enabled'], label: '交还时留摘要（改了什么、人做了什么）', kind: 'bool', hint: '关掉后回到 2.3.x 的一行标题摘要。' },
+          { path: ['handoff', 'maxChars'], label: '摘要字符上限（120–1500）', kind: 'number', min: 120, step: 60, hint: '超出时先丢网络、控制台，再丢人做过的事；网址和提示始终保留。' },
+          { path: ['resume', 'mode'], label: '面板重新加载后', kind: 'select', options: [['memory', '恢复上次的标签（存在宿主内存）'], ['disk', 'disk（尚未实现，等同 memory）'], ['off', '不恢复，回到空白页（2.3.1 行为）']] },
+          { path: ['resume', 'ttlHours'], label: '恢复记录保留（小时）', kind: 'number', min: 1, step: 1, hint: '仅对将来的 disk 模式生效；内存记录随宿主进程结束消失。' },
+        ],
+      },
+      {
         title: '本地文件服务',
         hint: '面板不能用 file://，工作区里的页面由回环服务提供；这里是单文件上限。',
         fields: [
@@ -4728,6 +5558,9 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('')
       const [note, setNote] = React.useState('')
       const [busy, setBusy] = React.useState(false)
+      // TICKET-076: clearing the resume records is an action, not a config value,
+      // so it has its own busy flag and never touches the draft.
+      const [clearing, setClearing] = React.useState(false)
       // Which "查看内置清单" panels are open, by dotted field path. Draft state on
       // purpose: it is a view toggle, not a config value, so it must not dirty
       // the form or survive a save.
@@ -4859,6 +5692,30 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /**
+       * TICKET-076: forget every target list the host still holds. The settings
+       * page is the only caller; it is not a config write, fires no reload, and
+       * answers with how many sessions were cleared.
+       */
+      const clearResume = async () => {
+        setClearing(true)
+        setError('')
+        try {
+          const data = await callHost('/resume', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ clear: true }),
+            timeoutMs: 8000,
+          })
+          const cleared = Number(data?.cleared)
+          setNote(`已清除 ${Number.isFinite(cleared) ? cleared : 0} 条恢复记录。`)
+        } catch (failure) {
+          setError(String(failure?.message ?? failure))
+        } finally {
+          setClearing(false)
+        }
+      }
+
       const control = (field) => {
         const value = at(draft, field.path)
         if (field.kind === 'bool') {
@@ -4984,6 +5841,20 @@ window.__ModuleLoader__.load({
             h('div', { style: SET_S.groupHint }, group.hint),
             rows)
         }),
+        // TICKET-076: one destructive action beside the resume mode it undoes.
+        h('section', { style: SET_S.group },
+          h('div', { style: SET_S.groupTitle }, '恢复记录'),
+          h('div', { style: SET_S.groupHint }, '面板重载后要恢复的标签存在宿主内存里，随宿主进程结束消失；这里只清记录，不改上面的恢复方式。'),
+          h('div', { style: SET_S.row },
+            h('span', { style: SET_S.label },
+              '清除已记住的标签',
+              h('span', { style: SET_S.fieldHint }, '下一次面板重载会回到空白页，除非再次停靠在某个标签上。')),
+            h('button', {
+              type: 'button',
+              style: clearing ? { ...SET_S.button, opacity: 0.5 } : SET_S.button,
+              disabled: clearing,
+              onClick: () => void clearResume(),
+            }, clearing ? '清除中…' : '清除恢复记录'))),
         // TICKET-072: read-only, so it sits with the groups but outside the draft:
         // nothing in it is a config value and nothing here is saved.
         h(CostSection, { read: () => callHost('/usage', { timeoutMs: 8000 }) }),

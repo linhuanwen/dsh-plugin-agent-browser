@@ -95,6 +95,12 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
       parallel: true
     cancel:
       pageWork: true
+    handoff:
+      enabled: true
+      maxChars: 600
+    resume:
+      mode: memory
+      ttlHours: 24
 ```
 
 ### 完整字段表
@@ -129,10 +135,14 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | `feedback.durationMs` | 整数 | `900` | 改后重载 | 痕迹停留时长（100–5000ms，超界夹取） |
 | `tabs.parallel` | boolean | `true` | 改后重载 | 允许指向不同标签的读动作同时进行（写动作仍一次一个）；关掉后整会话回到串行排队。页面工具都可以用 `tab` 参数指定标签（`browser_tabs { action: "list" }` 取 id） |
 | `cancel.pageWork` | boolean | `true` | 改后重载 | 取消一个工具调用时，是否也通知页面停下它正在跑的作业（目前是页面会话下载的传输）。关掉后取消只丢弃结果、让页面作业自己跑完（1.5.30 的行为）；确认条被撤回、面板队列跳过迟到的命令不受这个开关影响 |
+| `handoff.enabled` | boolean | `true` | 即时 | 人把浏览器交还给 agent 时，在下次 `browser_snapshot` 头部留一段交还摘要（页面变了什么、人点了/输入了哪里、URL 与标题）；关掉回到 2.3.x 的一行摘要 |
+| `handoff.maxChars` | 整数 | `600` | 即时 | 摘要的字符预算（120–1500，超界夹取）。超预算时按「网络 → 控制台 → 输入 → 点击 → 变化列表」由轻到重丢行，URL 与提示始终保留 |
+| `resume.mode` | `memory` \| `disk` \| `off` | `memory` | 即时 | 面板重挂（插件重载、侧栏重开）后回到原页的方式。`memory` = 宿主内存里记着会话的标签，重挂后重开活动标签、其余标签惰性列出；`off` = 每次重挂都开一张空白页；`disk` 为后续版本预留，当前等同 `memory` |
+| `resume.ttlHours` | 整数 | `24` | 改后重载 | 内存恢复记录的可用时长（1–168 小时）；只有将来的 `disk` 模式会跨宿主重启持久化 |
 
 要点：
 
-- **标"即时"的字段**（`activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing`，加上 `trigger.mode`、`approvals.mode`、`searchFallback.enabled`）改动后不用重载插件，下一条命令就按新值走（面板在被接管时也不会被打断）。
+- **标"即时"的字段**（`activation`、`fitWidth`、`evalEnabled`、`claimBrowserUse`、`routing`，加上 `trigger.mode`、`approvals.mode`、`searchFallback.enabled`、`handoff.enabled`、`handoff.maxChars`、`resume.mode`）改动后不用重载插件，下一条命令就按新值走（面板在被接管时也不会被打断）。
 - **一组里可以一半即时、一半重载**，`trigger`、`approvals`、`searchFallback` 就是这样：`mode`/`enabled` 这类开关是每次现读的，清单和上限是建工具时读一次的。设置页底部会写明「保存后立即生效的字段」，并在保存回执里说清这次到底重载了没有（`restart: true|false`、`restarting: [...]`），不靠猜。
 - **标"改后重载"的字段**改动后插件会自动重载一次：桥重启、在飞命令失败、面板标签保留。不要频繁改这些字段。
 - 拒绝类策略（scheme / 扩展名 / 大小 / 会话名单 / eval 开关）统一在 `plugin/policy.js` 里判定，错误都带稳定 code（`scheme_rejected`、`download_rejected`、`eval_disabled`、`session_not_allowed` 等），见 `docs/tickets/024-policy-guards.md`。
@@ -249,6 +259,29 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 
 `injected: true` = 已注册且这次组装会带上正文；`competitors` 说明是被谁触发的。桥日志里同名的 `routing paragraph` 只在决策变化时写一条。
 
+## 交还摘要与面板恢复
+
+### 人把浏览器交还之后
+
+你接管浏览器时，面板会在内存里留一份基线快照（不花上下文、不弹提示）。当你说「交还」或 agent 拿回控制权时，它对比基线与当前页，把下面几行写进下一次 `browser_snapshot` 的头部：
+
+- 标题或 URL 变了没有（`title: "旧" → "新"`、`url: a → b`）；
+- 页面结构变了什么（`+ role "name"` / `- role "name"`，按无障碍角色和名字做多重集对比）；
+- 你点了什么、在哪个输入框输入过（只记控件身份与坐标，**不记输入的值，密码框直接跳过**）；
+- 期间控制台与网络新增了多少条（末尾一条各截 80 字符）；
+- 一句提示：`hint: needs_human`（页面还卡在人机验证/登录）或 `continue`。
+
+摘要默认 600 字符，超预算时按「网络 → 控制台 → 输入 → 点击 → 变化列表」的顺序丢行，并留一行 `(+N more in browser_timeline)`；预算极小或标题特别长时，会先截短标题和 URL 再保住提示行，总长仍不超过预算。`browser_timeline` 里同时有一条 `tool: "handoff"` 的完整结构化记录。没有基线（例如这一轮没人接管过）或交还时的页面快照失败时，只报 URL 和你做过的动作，并明确写 `baseline unavailable`。`handoff.enabled: false` 则回到旧的一行摘要。
+
+### 面板重挂之后
+
+插件重载或侧栏重开会让面板重新挂载。开启 `resume.mode: memory`（默认）时，宿主记得每个会话打开过哪些标签：
+
+- 重挂后自动重开原来的活动标签，地址栏出现「已恢复」chip（悬停说明表单值和滚动位置未恢复），`browser_snapshot` 头部多一行「页面已恢复，但表单值、滚动位置和 POST 状态没有恢复」；
+- 其他标签以 `restored: false` 出现在 `browser_tabs { action: "list" }` 里，切过去时才真正创建（后台标签不预先付 webview 的代价），切不过去时标签仍留在列表里可重试；
+- 恢复失败（例如地址已不可访问）时头部写 `Page could not be restored (navigation_failed)`，面板保持空白，不会静默开一张不相干的新页；
+- `resume.mode: off` 关闭恢复；设置页「交还与恢复」里的「清除恢复记录」立刻清空当前宿主的全部恢复记录。
+
 ## 设置页（设置 → 浏览器面板）
 
 装好之后，DSH 的「设置」左侧会多一页 **浏览器面板**（在本插件启用时出现，禁用即消失）。页面把上表的配置字段做成表单，不用再手改 YAML：
@@ -265,6 +298,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | 会话白名单 | `sessions.allowlist` | 插件重新加载一次 |
 | 可见反馈 | `feedback.enabled`、`feedback.durationMs` | 同上 |
 | 多标签与取消 | `tabs.parallel`、`cancel.pageWork` | 同上 |
+| 交还与恢复 | `handoff.enabled`、`handoff.maxChars`、`resume.mode` → 立即；`resume.ttlHours` | 只有 `ttlHours` 改动才重载；另有「清除恢复记录」按钮（`POST /resume {clear:true}`） |
 | 本地文件服务 | `static.maxBytes` | 同上 |
 
 面板通道的 `bridge.port` / `bridge.requestTimeoutMs` **不在设置页里**：`0` 表示让系统挑端口（写死会和第二个实例撞车），超时是排障时才动的旋钮，把它们摆给普通用户只会制造误配。要改仍然直接写 YAML。

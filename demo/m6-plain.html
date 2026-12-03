@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M6 恢复测试页</title>
+<style>
+  body { font: 15px/1.7 system-ui, sans-serif; margin: 32px auto; max-width: 760px; color: #1c2733; }
+  h1 { margin-bottom: 8px; }
+  section { border-top: 1px solid #e3e9ef; padding: 18px 0; }
+  button { padding: 6px 12px; }
+  input { padding: 5px 8px; width: 280px; }
+  .filler p { color: #52606d; }
+</style>
+</head>
+<body>
+  <h1>M6 恢复测试页</h1>
+  <p>这个页面只用于真机验收：验证表单值和滚动位置在面板重载后不会回来，但 URL 会回来。</p>
+
+  <section>
+    <label>昵称 <input id="nickname" aria-label="昵称" placeholder="在这里输入"></label>
+    <p><button id="remember" type="button">本地记住（不提交）</button></p>
+    <p id="status" role="status"></p>
+  </section>
+
+  <section class="filler">
+    <h2>长内容</h2>
+    <p>滚动到这里之后再重载面板，恢复后页面应从顶部开始，而不是原来的滚动位置。</p>
+    <p>1 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>2 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>3 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>4 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>5 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>6 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>7 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>8 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>9 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>10 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>11 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+    <p>12 · 这一段只是占位文本，用来制造足够长的滚动距离。</p>
+  </section>
+
+  <script>
+    document.getElementById('remember').addEventListener('click', () => {
+      document.getElementById('status').textContent = `已记住：${document.getElementById('nickname').value || '(空)'}`
+    })
+  </script>
+</body>
+</html>

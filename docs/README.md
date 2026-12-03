@@ -12,6 +12,8 @@
 | [web-tools-and-agent-browser.md](design/web-tools-and-agent-browser.md) | `web_search` / `web_fetch` / 侧栏浏览器三层怎么分工，什么时候该用哪一层 |
 | [browser-trigger-rules.md](design/browser-trigger-rules.md) | 后台模式下**什么条件**才调浏览器：六步判定、17 站点「必然要浏览器」清单、失败升级与禁止清单（27 站实测） |
 | [official-docs-review.md](design/official-docs-review.md) | 对着官方文档逐条核对的记录（含 file:line 引用） |
+| [product-roadmap.md](design/product-roadmap.md) | 2.4–3.0 产品路线：先校准旧弱项，再把「适用 / 放心 / 放手」写成可验收定义，按 A 墙 / B 人 / C 成本 / D 长尾排三条主线与指标 |
+| [axioms-and-derivations.md](design/axioms-and-derivations.md) | 公理与推导 v1.1：A1–A7（A3–A5 试用）、形态边界、决策点清单、任务契约草案、20 工具的推导表、三本台账与季度四问 |
 
 ## spec/ —— 契约
 
@@ -22,6 +24,7 @@
 | [003-first-touch-approval-spec.md](spec/003-first-touch-approval-spec.md) | 站点级首次写动作确认：C1–C12 可验收契约、判定表、桥协议、面板规格、验收与回滚（实现见 TICKET-037–039） |
 | [004-capability-admission-spec.md](spec/004-capability-admission-spec.md) | 能力准入契约与两步走：准入四问、证据四件套、写动作三态语义、阶段 A 边界收口（040–043）与阶段 B 三层扩展 |
 | [005-next-capability-candidates.md](spec/005-next-capability-candidates.md) | 1.5 结项后的下一步候选（讨论稿）：取舍框架、12 个候选（find/diff/元素截图/交接摘要/策略面板/上游依赖…）、推荐排序与待拍板问题 |
+| [006-handoff-and-resume-spec.md](spec/006-handoff-and-resume-spec.md) | 2.4 可续跑的契约：交接摘要 digest v2（H1–H8，默认 ≤600 字符、基线+交还 diff、timeline 深读）与会话恢复（R1–R6，memory/off 本期、disk 推迟），含桥协议、验收 V1–V8 与工期 |
 
 ## decisions/ —— 为什么要这样选
 
@@ -75,7 +78,7 @@
 | [2026-11-29-iframe-direct-probe.md](research/2026-11-29-iframe-direct-probe.md) | iframe 直连探针：同源帧为何可以（`contentDocument` 在页面侧可读）、跨域帧为何不行（同源策略 + `<webview>` 只作用主框架 + 宿主只暴露 acquire/release/bind），以及向上游要 `webContents.mainFrame.frames` 探针的建议 |
 | [2026-11-24-browser-automation-competitive-report.md](research/2026-11-24-browser-automation-competitive-report.md) | 5 个同类项目（BrowserSkill / browserpaw / browser-mcp / browser-automation / dsh-browser-cdp）的横评，与我们护城河和短板的对照，P0–P2 建议与两周清单 |
 
-## tickets/ —— 74 张工单
+## tickets/ —— 76 张工单
 
 按时间编号，每张记录一个失败模式、根因与验收证据。分段索引（逐张状态见 `PROGRESS.md` 的能力台账）：
 
@@ -94,6 +97,8 @@
 | 072 | [072-token-accounting.md](tickets/072-token-accounting.md) | 把「这个插件花了多少 token」按三个口径算给用户看：固定在场 / 调用产出 / 整步参考，搜索接口内部消耗如实标「未统计」 |
 | 073 | [073-site-list-editing.md](tickets/073-site-list-editing.md) | 让「必须开浏览器的站点」在设置页里可改：宿主下发内置 17 条、多行编辑、可一键填入再删改 |
 | 074 | [074-rule-doc-link.md](tickets/074-rule-doc-link.md) | 补上 2.3.0 推迟的「完整判定规则」外链：URL 由宿主下发、缺值不渲染、单测去读文件防 404 |
+| 075 | [075-handoff-digest.md](tickets/075-handoff-digest.md) | 交还摘要从一行快照升级成 digest v2：基线 + 交还 diff、人操作轨迹、默认 600 字符预算（SPEC-006 H1–H8，M1–M3，待办） |
+| 076 | [076-session-resume.md](tickets/076-session-resume.md) | 面板重挂后回到原页：`POST /target` 上报、`GET /resume` 载回活动标签、pending 惰性标签、`mode=memory`（SPEC-006 R1–R6，M4，待办） |
 
 ## release/ —— 上线与发布
 
@@ -108,6 +113,7 @@
 | [release-notes-2.2.md](release/release-notes-2.2.md) | **2.2.0 发布说明**：设置页新增「花费」区块，按三个口径分别报固定在场、调用产出与整步参考用量 |
 | [release-notes-2.3.md](release/release-notes-2.3.md) | **2.3.0 发布说明**：站点清单改成设置页里的多行编辑，内置 17 条可查看、可一键填入再删改 |
 | [release-notes-2.3.1.md](release/release-notes-2.3.1.md) | **2.3.1 发布说明**：设置页补上「完整判定规则」外链（URL 由宿主下发，缺值不渲染） |
+| [release-notes-2.4.0.md](release/release-notes-2.4.0.md) | **2.4.0 发布说明**：交接摘要 v2（差异/人类动作/600 字符预算/基线降级）与面板内存恢复（`/target`、`/resume`、pending 标签、恢复标记、设置页），含真机验收、已知限制与回滚 |
 | [1.5-final-report.md](release/1.5-final-report.md) | **1.5 线结项报告**：能力矩阵（20 工具/21 错误码/26 配置/521 例）、边界与已知风险（含 R1 帧点击）、证据索引、版本产物表、全线回归结果与下一步建议 |
 | [g3-ptc-prompt.md](release/g3-ptc-prompt.md) / [g3-ptc-result.md](release/g3-ptc-result.md) | G3 PTC 冒烟门的提示词与执行结果 |
 | [profile-install-baseline.txt](release/profile-install-baseline.txt) | 装机事故前的依赖基线快照 |

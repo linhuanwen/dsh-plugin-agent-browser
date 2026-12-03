@@ -153,6 +153,37 @@ const IDLE_MS = 45_000
 const CLOSE_TIMEOUT_MS = 2_000
 
 /**
+ * Whether a panel's handoff payload is worth storing (TICKET-075).
+ *
+ * Only the shape is checked: the host never renders these fields, it hands the
+ * object back to `browser_timeline`. Anything malformed is dropped so a bad
+ * panel build degrades to the plain-text digest instead of poisoning the state.
+ * @param {unknown} value - the `digestData` field from `POST /phase`.
+ * @returns {boolean} true when the payload is a v2 digest.
+ */
+function isDigestData(value) {
+  if (value === null || typeof value !== 'object' || value.v !== 2) return false
+  for (const key of ['url', 'title', 'changed', 'user', 'console', 'network']) {
+    const field = value[key]
+    if (field !== undefined && (field === null || typeof field !== 'object')) return false
+  }
+  if (value.url !== undefined && typeof value.url.to !== 'string') return false
+  if (value.changed !== undefined && !Array.isArray(value.changed.added)) return false
+  return true
+}
+
+/**
+ * The tab strip each session last reported (TICKET-076).
+ *
+ * Deliberately module-scoped instead of per-`Bridge`: a plugin reload builds a
+ * new `Bridge` in the same host process, and the whole point of remembering the
+ * strip is that the panel can come back after that reload. A process restart is
+ * the boundary — nothing here is written to disk.
+ */
+const SHARED_TARGETS = globalThis[Symbol.for('dsh-plugin-agent-browser/targets')]
+  ?? (globalThis[Symbol.for('dsh-plugin-agent-browser/targets')] = new Map())
+
+/**
  * Per-session command queue plus the promises waiting on each command.
  *
  * One tool call = one command. The client pulls whatever is queued for its
@@ -256,6 +287,22 @@ export class Bridge {
    */
   #pages = new Map()
   /**
+   * Where each session's panel was last standing, for a remount (TICKET-076).
+   *
+   * The panel is destroyed and rebuilt when the plugin reloads or the sidebar
+   * tab is remounted, while the host keeps running. This map is the only memory
+   * of the tabs that were open; it holds URLs and titles, never page content,
+   * and lives exactly as long as the bridge.
+   * @type {Map<string, { at: number, tabs: Array<{ id: string, url: string, title: string, active: boolean }> }>}
+   */
+  /**
+   * Which tabs each session showed, for the panel to reopen after a remount.
+   *
+   * Shared across `Bridge` instances (see `SHARED_TARGETS`): a plugin reload is
+   * exactly one of the remounts this has to survive.
+   */
+  #targets
+  /**
    * The one approval each session is waiting on, if any.
    *
    * One per session on purpose: two stacked prompts on a narrow panel would be
@@ -288,6 +335,7 @@ export class Bridge {
     this.#sources = options.sources ?? {}
     this.#config = options.config ?? null
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.#targets = SHARED_TARGETS
   }
 
   /** Listening port (after `start`, this is the real one). */
@@ -428,7 +476,13 @@ export class Bridge {
       since: Number.isFinite(detail.since) ? Number(detail.since) : Date.now(),
       reason: typeof detail.reason === 'string' ? detail.reason : '',
       signals: Array.isArray(detail.signals) ? detail.signals.slice(0, 8).map(String) : [],
-      digest: typeof detail.digest === 'string' ? detail.digest : previous.digest,
+      // TICKET-075: the panel may attach structured handoff data. The host and
+      // the panel are separately loaded files, so compatibility rides on the
+      // data shape (`v: 2`), not on a version handshake: an old host that gets
+      // this object back only reads strings and therefore still needs the text.
+      digest: isDigestData(detail.digestData) && typeof detail.digest === 'string'
+        ? { v: 2, text: detail.digest, data: detail.digestData }
+        : (typeof detail.digest === 'string' ? detail.digest : previous.digest),
     }
     this.#states.set(sessionId, next)
     if (next.phase !== previous.phase || next.reason !== previous.reason) {
@@ -567,6 +621,77 @@ export class Bridge {
     if (previous === undefined || previous.url !== url) {
       this.note('page', { session: short(sessionId), url: shortUrl(url) })
     }
+  }
+
+  /**
+   * Remember the tabs the panel was showing (TICKET-076).
+   *
+   * Only a navigable http(s) address can be handed back to a fresh panel, so
+   * everything else is dropped rather than restored into an error page. The
+   * limits are deliberately quiet: this is a best-effort convenience, never a
+   * command, and a malformed entry must not fail the report that carries it.
+   * @param {string} sessionId - the agent session.
+   * @param {{ at?: unknown, tabs?: unknown }} report - what the panel sent.
+   * @returns {number} how many tabs were kept.
+   */
+  rememberTargets(sessionId, report = {}) {
+    if (typeof sessionId !== 'string' || sessionId === '') return 0
+    const at = Number.isFinite(report?.at) ? Math.max(0, Math.trunc(report.at)) : Date.now()
+    const tabs = []
+    for (const raw of Array.isArray(report?.tabs) ? report.tabs : []) {
+      if (tabs.length >= 5) break
+      if (raw === null || typeof raw !== 'object') continue
+      const url = typeof raw.url === 'string' ? raw.url : ''
+      if (url === '' || url.length > 2048) continue
+      let parsed
+      try {
+        parsed = new URL(url)
+      } catch (error) {
+        continue
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue
+      tabs.push({
+        id: typeof raw.id === 'string' ? raw.id : `t${tabs.length + 1}`,
+        url,
+        title: typeof raw.title === 'string' ? raw.title.slice(0, 200) : '',
+        active: raw.active === true,
+      })
+    }
+    this.#targets.set(sessionId, { at, tabs })
+    return tabs.length
+  }
+
+  /** The configured resume mode, or `memory` when the config cannot be read. */
+  async #resumeMode() {
+    try {
+      const state = await this.#config?.read?.()
+      const mode = state?.values?.resume?.mode
+      return mode === 'off' || mode === 'disk' || mode === 'memory' ? mode : 'memory'
+    } catch (error) {
+      return 'memory'
+    }
+  }
+
+  /**
+   * What a remounting panel should reopen (TICKET-076).
+   * @param {string} sessionId - the agent session.
+   * @returns {Promise<{ mode: string, at: number, tabs: Array<object> }>} the record, or an empty one.
+   */
+  async resumeOf(sessionId) {
+    const mode = await this.#resumeMode()
+    const record = this.#targets.get(sessionId)
+    if (mode === 'off' || record === undefined) return { mode, at: record?.at ?? 0, tabs: [] }
+    return { mode, at: record.at, tabs: record.tabs.map((tab) => ({ ...tab })) }
+  }
+
+  /**
+   * Forget every remembered target list; the settings page's clear button.
+   * @returns {number} how many sessions were cleared.
+   */
+  clearTargets() {
+    const count = this.#targets.size
+    this.#targets.clear()
+    return count
   }
 
   /** Pending approvals, in the shape the panel renders them. */
@@ -1319,6 +1444,7 @@ export class Bridge {
         reason: typeof body?.reason === 'string' ? body.reason : '',
         signals: Array.isArray(body?.signals) ? body.signals : [],
         digest: typeof body?.digest === 'string' ? body.digest : undefined,
+        digestData: body?.digestData,
         since: Number(body?.since),
       })
       send(res, 200, { ok: true, mark: BRIDGE_MARK, state: this.stateOf(who) })
@@ -1405,6 +1531,44 @@ export class Bridge {
       this.#seen.add(who)
       this.notePage(who, { url: body.url, title: body.title })
       send(res, 200, { ok: true, mark: BRIDGE_MARK, page: this.pageOf(who) })
+      return
+    }
+
+    // What the panel was showing, so a remount can reopen it (TICKET-076).
+    // Deliberately no #wake(): this is bookkeeping, not a command for the panel.
+    if (route === '/target' && req.method === 'POST') {
+      const read = await readJsonOrRefuse(req, res)
+      if (!read.ok) return
+      const body = read.body ?? {}
+      const who = typeof body.session === 'string' ? body.session : ''
+      if (who === '') {
+        send(res, 400, { ok: false, mark: BRIDGE_MARK, error: 'session is required' })
+        return
+      }
+      this.#seen.add(who)
+      const kept = this.rememberTargets(who, body)
+      send(res, 200, { ok: true, mark: BRIDGE_MARK, tabs: kept })
+      return
+    }
+
+    if (route === '/resume' && req.method === 'GET') {
+      const who = url.searchParams.get('session') ?? ''
+      if (who === '') {
+        send(res, 400, { ok: false, mark: BRIDGE_MARK, error: 'session is required' })
+        return
+      }
+      send(res, 200, { ok: true, mark: BRIDGE_MARK, ...(await this.resumeOf(who)) })
+      return
+    }
+
+    if (route === '/resume' && req.method === 'POST') {
+      const read = await readJsonOrRefuse(req, res)
+      if (!read.ok) return
+      if (read.body?.clear !== true) {
+        send(res, 400, { ok: false, mark: BRIDGE_MARK, error: 'clear must be true' })
+        return
+      }
+      send(res, 200, { ok: true, mark: BRIDGE_MARK, cleared: this.clearTargets() })
       return
     }
 

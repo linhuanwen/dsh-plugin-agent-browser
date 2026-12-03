@@ -25,7 +25,7 @@ import { createTools, feedbackSource, guardsSource, pageDownloadSource, snapshot
 import { createUsageMeter } from './usage.js'
 
 /** Bumped whenever the host half changes, so a reload can be told apart from a cache. */
-export const HOST_REV = 44
+export const HOST_REV = 45
 
 /**
  * Fields the settings page may edit, and whether saving one reloads the plugin.
@@ -68,6 +68,10 @@ export const CONFIG_FIELDS = Object.freeze({
   feedback: 'restart',
   tabs: 'restart',
   cancel: 'restart',
+  // TICKET-075/076: both are read at use time (the next handback, the next
+  // panel mount), so a save applies without a reload.
+  handoff: 'field',
+  resume: 'field',
 })
 
 /**
@@ -84,6 +88,11 @@ export const VOLATILE_SUBFIELDS = Object.freeze({
   trigger: Object.freeze(['mode']),
   approvals: Object.freeze(['mode']),
   searchFallback: Object.freeze(['enabled']),
+  // Every handoff field is read when the next digest is built; resume.mode is
+  // read when the panel mounts. `resume.ttlHours` only matters to a future disk
+  // mode, so changing it still reloads (nothing reads it live yet).
+  handoff: Object.freeze(['enabled', 'maxChars']),
+  resume: Object.freeze(['mode']),
 })
 
 /**
@@ -204,6 +213,14 @@ export function snapshotConfig(config, settings) {
     },
     cancel: {
       pageWork: readField(config?.cancel?.pageWork, settings.cancel?.pageWork) !== false,
+    },
+    handoff: {
+      enabled: readField(config?.handoff?.enabled, settings.handoff?.enabled) !== false,
+      maxChars: settings.handoff?.maxChars,
+    },
+    resume: {
+      mode: readField(config?.resume?.mode, settings.resume?.mode),
+      ttlHours: settings.resume?.ttlHours,
     },
   }
 }

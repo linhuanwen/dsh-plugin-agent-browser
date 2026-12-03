@@ -356,3 +356,291 @@ test('a wait still runs while the user has taken over', async () => {
     await bridge.close()
   }
 })
+
+// --- TICKET-075: the handoff digest is string-or-object (SPEC-006 §6.1) ------
+
+test('a digest without data is still a plain string', async () => {
+  const bridge = silent()
+  try {
+    bridge.setPhase('s1', 'agent', { reason: 'user handed back', digest: '列表 · https://example.com · 3 refs' })
+    assert.equal(bridge.stateOf('s1').digest, '列表 · https://example.com · 3 refs')
+    assert.equal(bridge.takeDigest('s1'), '列表 · https://example.com · 3 refs')
+    assert.equal(bridge.takeDigest('s1'), '', 'the digest is consumed once')
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('a v2 digest keeps its data next to the text', async () => {
+  const bridge = silent()
+  const data = {
+    v: 2,
+    at: 1_700_000_000_000,
+    url: { from: 'https://example.com/a', to: 'https://example.com/b', changed: true },
+    title: { from: 'A', to: 'B', changed: true },
+    changed: { added: [{ role: 'heading', name: 'B' }], removed: [], total: 1 },
+    user: { clicks: [], typed: [] },
+    console: { count: 0, last: '' },
+    network: { count: 0, last: '' },
+    hint: 'continue',
+  }
+  try {
+    bridge.setPhase('s1', 'agent', { reason: 'user handed back', digest: 'B · https://example.com/b', digestData: data })
+    const stored = bridge.takeDigest('s1')
+    assert.equal(stored.text, 'B · https://example.com/b')
+    assert.deepEqual(stored.data, data)
+    assert.equal(stored.v, 2)
+    assert.equal(bridge.takeDigest('s1'), '', 'the digest is consumed once')
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('malformed digest data is dropped, not trusted', async () => {
+  const bridge = silent()
+  try {
+    bridge.setPhase('s1', 'agent', { digest: 'plain', digestData: { v: 2, url: 'not an object' } })
+    assert.equal(bridge.takeDigest('s1'), 'plain')
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('POST /phase carries digest data to the host', async () => {
+  const { bridge, base, auth } = await listening()
+  try {
+    const data = { v: 2, at: 5, changed: { added: [], removed: [], total: 0 }, hint: '' }
+    const res = await fetch(`${base}/phase`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ session: 's1', phase: 'agent', reason: 'user handed back', digest: 'plain', digestData: data }),
+    })
+    assert.equal(res.status, 200)
+    const stored = bridge.takeDigest('s1')
+    assert.equal(stored.text, 'plain')
+    assert.equal(stored.data.v, 2)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('POST /phase without digest data keeps the old string contract', async () => {
+  const { bridge, base, auth } = await listening()
+  try {
+    const res = await fetch(`${base}/phase`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ session: 's1', phase: 'agent', digest: 'plain' }),
+    })
+    assert.equal(res.status, 200)
+    assert.equal(bridge.takeDigest('s1'), 'plain')
+  } finally {
+    await bridge.close()
+  }
+})
+
+// --- TICKET-076: what the panel was showing, kept across a remount ----------
+
+/** POST JSON with the panel's token. */
+async function postJson(base, auth, route, body) {
+  const res = await fetch(`${base}${route}`, {
+    method: 'POST',
+    headers: { ...auth, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return res.json()
+}
+
+test('POST /target keeps http(s) tabs and drops everything else', async () => {
+  const { bridge, base, auth } = await listening()
+  try {
+    const at = 1_700_000_000_000
+    const long = `https://example.com/${'a'.repeat(2_100)}`
+    const saved = await postJson(base, auth, '/target', {
+      session: 's1',
+      at,
+      tabs: [
+        { id: 't1', url: 'https://example.com/a', title: 'A', active: true },
+        { id: 't2', url: 'http://example.com/b', title: 'B' },
+        { id: 't3', url: 'javascript:alert(1)', title: 'nope' },
+        { id: 't4', url: 'ftp://example.com/x' },
+        { id: 't5', url: '' },
+        { id: 't6', url: long },
+        { id: 't7', url: 'file:///C:/secret.txt' },
+      ],
+    })
+    assert.equal(saved.ok, true)
+
+    const answer = await (await fetch(`${base}/resume?session=s1`, { headers: auth })).json()
+    assert.equal(answer.ok, true)
+    assert.equal(answer.mode, 'memory')
+    assert.equal(answer.at, at)
+    assert.deepEqual(answer.tabs.map((tab) => tab.id), ['t1', 't2'])
+    assert.equal(answer.tabs[0].active, true)
+    assert.equal(answer.tabs[1].active, false)
+    assert.equal(answer.tabs[1].title, 'B')
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('POST /target stops at five tabs per session', async () => {
+  const { bridge, base, auth } = await listening()
+  try {
+    const tabs = Array.from({ length: 7 }, (_, index) => ({
+      id: `t${index + 1}`,
+      url: `https://example.com/${index + 1}`,
+      title: `T${index + 1}`,
+    }))
+    await postJson(base, auth, '/target', { session: 's1', at: 5, tabs })
+    const answer = await (await fetch(`${base}/resume?session=s1`, { headers: auth })).json()
+    assert.deepEqual(answer.tabs.map((tab) => tab.id), ['t1', 't2', 't3', 't4', 't5'])
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('GET /resume answers an empty memory record when nothing was saved', async () => {
+  const { bridge, base, auth } = await listening()
+  try {
+    const answer = await (await fetch(`${base}/resume?session=unknown`, { headers: auth })).json()
+    assert.deepEqual(answer, { ok: true, mark: answer.mark, mode: 'memory', at: 0, tabs: [] })
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('resume.mode=off returns no tabs, and clear reports how many records it removed', async () => {
+  const bridge = new Bridge({
+    port: 0,
+    logger: () => {},
+    config: { read: () => ({ values: { resume: { mode: 'off' } } }) },
+  })
+  await bridge.start()
+  const base = `http://127.0.0.1:${bridge.port}${BRIDGE_PREFIX}`
+  const auth = { authorization: `Bearer ${bridge.token}` }
+  try {
+    await postJson(base, auth, '/target', {
+      session: 's1',
+      at: 9,
+      tabs: [{ id: 't1', url: 'https://example.com/a', title: 'A', active: true }],
+    })
+    const off = await (await fetch(`${base}/resume?session=s1`, { headers: auth })).json()
+    assert.equal(off.mode, 'off')
+    assert.deepEqual(off.tabs, [])
+
+    const cleared = await postJson(base, auth, '/resume', { clear: true })
+    assert.equal(cleared.ok, true)
+    assert.equal(cleared.cleared, 1)
+
+    const empty = await (await fetch(`${base}/resume?session=s1`, { headers: auth })).json()
+    assert.deepEqual(empty.tabs, [])
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('target and resume requests without the required pieces are refused', async () => {
+  const { bridge, base, auth } = await listening()
+  try {
+    const noSession = await fetch(`${base}/target`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ tabs: [] }),
+    })
+    assert.equal(noSession.status, 400)
+    assert.match((await noSession.json()).error, /session is required/)
+
+    const noQuery = await fetch(`${base}/resume`, { headers: auth })
+    assert.equal(noQuery.status, 400)
+    assert.match((await noQuery.json()).error, /session is required/)
+
+    await postJson(base, auth, '/target', {
+      session: 's1',
+      at: 3,
+      tabs: [{ id: 't1', url: 'https://example.com/a', title: 'A', active: true }],
+    })
+    const notClear = await fetch(`${base}/resume`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    assert.equal(notClear.status, 400)
+    assert.match((await notClear.json()).error, /clear must be true/)
+
+    const kept = await (await fetch(`${base}/resume?session=s1`, { headers: auth })).json()
+    assert.equal(kept.tabs.length, 1, 'a refused clear must not wipe the record')
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('a garbage tab list saves an empty record instead of failing the report', async () => {
+  const { bridge, base, auth } = await listening()
+  try {
+    const garbage = await postJson(base, auth, '/target', { session: 's1', tabs: 'nope' })
+    assert.equal(garbage.ok, true)
+    assert.equal(garbage.tabs, 0)
+    const empty = await (await fetch(`${base}/resume?session=s1`, { headers: auth })).json()
+    assert.deepEqual(empty.tabs, [])
+
+    const trimmed = await postJson(base, auth, '/target', {
+      session: 's1',
+      at: 'later',
+      tabs: [
+        { url: 'https://example.com/x', title: 'T'.repeat(250) },
+        { url: 'https://example.com/y' },
+      ],
+    })
+    assert.equal(trimmed.tabs, 2)
+    const answer = await (await fetch(`${base}/resume?session=s1`, { headers: auth })).json()
+    assert.match(answer.tabs[0].id, /^t\d+$/, 'a missing id is filled in')
+    assert.equal(answer.tabs[0].title.length, 200, 'an over-long title is clipped')
+    assert.equal(answer.tabs[1].title, '')
+    assert.ok(answer.at > 0, 'a non-numeric timestamp falls back to now')
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('clear reports every session whose targets were forgotten', async () => {
+  const { bridge, base, auth } = await listening()
+  try {
+    for (const session of ['s1', 's2']) {
+      await postJson(base, auth, '/target', {
+        session,
+        tabs: [{ url: 'https://example.com/a', active: true }],
+      })
+    }
+    const cleared = await postJson(base, auth, '/resume', { clear: true })
+    assert.equal(cleared.cleared, 2)
+    assert.equal((await postJson(base, auth, '/resume', { clear: true })).cleared, 0)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('a reloaded host still remembers the tab strip', async () => {
+  const first = await listening()
+  try {
+    await postJson(first.base, first.auth, '/target', {
+      session: 'reload-session',
+      tabs: [{ id: 't1', url: 'https://example.com/kept', title: 'Kept', active: true }],
+    })
+  } finally {
+    await first.bridge.close()
+  }
+
+  // A plugin reload builds a new Bridge in the same process. The strip has to
+  // survive that, or TICKET-076 V4 ("reload the panel after changing config")
+  // restores nothing.
+  const second = await listening()
+  try {
+    const answer = await (await fetch(`${second.base}/resume?session=reload-session`, { headers: second.auth })).json()
+    assert.equal(answer.tabs.length, 1)
+    assert.equal(answer.tabs[0].url, 'https://example.com/kept')
+    await postJson(second.base, second.auth, '/resume', { clear: true })
+  } finally {
+    await second.bridge.close()
+  }
+})
