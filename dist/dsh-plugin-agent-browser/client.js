@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
      * The renderer caches `client.js` aggressively, and a stale half looks
      * exactly like a bug in the host half.
      */
-    const CLIENT_REV = 79
+    const CLIENT_REV = 80
     /** The panel talks to the host half over loopback; both sides carry this mark. */
     const BRIDGE_PREFIX = '/dsh-agent-browser'
     const BRIDGE_MARK = 'dsh-plugin-agent-browser/1'
@@ -2382,6 +2382,9 @@ window.__ModuleLoader__.load({
       /** Current guest URL, or the empty string before the first navigation. */
       url() {
         // The cheapest guarantee the tab strip can rely on: a string or ''.
+        // Synchronous on purpose: the address bar, tab strip and page report
+        // call this without awaiting. The live read from the page is
+        // `currentUrl()` below; do not define a second `url()` on this class.
         return typeof this.lastAddress === 'string' ? this.lastAddress : ''
       }
 
@@ -2852,13 +2855,13 @@ window.__ModuleLoader__.load({
         // handed a cheerful "Clicked link".
         const expected = (typeof action.targetFixed === 'string' && action.targetFixed !== '')
           || (Array.isArray(action.blockedNewWindow) && action.blockedNewWindow.length > 0)
-        const before = expected ? await this.url() : ''
+        const before = expected ? await this.currentUrl() : ''
         await this.clickAt(point.x, point.y)
         let navigated
         if (expected) {
           await new Promise((resolve) => setTimeout(resolve, 350))
           try {
-            navigated = (await this.url()) !== before
+            navigated = (await this.currentUrl()) !== before
           } catch {
             navigated = undefined
           }
@@ -2916,7 +2919,7 @@ window.__ModuleLoader__.load({
        */
       async fill(params) {
         const expectsNavigation = params?.submit !== undefined && params.submit !== false
-        const before = expectsNavigation ? await this.url() : ''
+        const before = expectsNavigation ? await this.currentUrl() : ''
         const action = await this.act('fill', params)
         if (action === null || typeof action !== 'object') throw new Error('the page returned no answer')
         if (action.ok !== true) return action
@@ -2924,7 +2927,7 @@ window.__ModuleLoader__.load({
         if (expectsNavigation && action.submit !== null) {
           await new Promise((resolve) => setTimeout(resolve, 350))
           try {
-            navigated = (await this.url()) !== before
+            navigated = (await this.currentUrl()) !== before
           } catch {
             navigated = undefined
           }
@@ -2938,10 +2941,15 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** The guest's current address, or '' when the page cannot be asked. */
-      async url() {
+      /**
+       * The guest's live address, read from the page, or '' when it cannot be
+       * asked. Asynchronous by design: only callers that await get this; the
+       * synchronous `url()` accessor stays the one source for chrome/tab state.
+       */
+      async currentUrl() {
         try {
-          return String(await this.evaluate('location.href'))
+          const value = await this.evaluate('location.href')
+          return typeof value === 'string' ? value : ''
         } catch {
           return ''
         }
@@ -3354,15 +3362,15 @@ window.__ModuleLoader__.load({
             }
             if (probe?.cancelled === true) {
               await stop()
-              return { ok: true, picked: false, cancelled: true, waitedMs, url: await this.url() }
+              return { ok: true, picked: false, cancelled: true, waitedMs, url: await this.currentUrl() }
             }
             if (isCancelled !== undefined && isCancelled() === true) {
               await stop()
-              return { ok: true, picked: false, cancelled: true, waitedMs, url: await this.url() }
+              return { ok: true, picked: false, cancelled: true, waitedMs, url: await this.currentUrl() }
             }
             if (waitedMs >= timeoutMs) {
               await stop()
-              return { ok: true, picked: false, timedOut: true, waitedMs, url: await this.url() }
+              return { ok: true, picked: false, timedOut: true, waitedMs, url: await this.currentUrl() }
             }
             await new Promise((resolve) => setTimeout(resolve, intervalMs))
           }

@@ -419,6 +419,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | 下载拿到的是登录页而不是文件 | 普通 `browser_download` 走 host 侧 `fetch`，**不带页面 Cookie** | 需要登录态的链接：开启 `downloads.pageSession`，在面板里登录该站点后传 `withPageSession: true`（只对同源或站点放行 CORS 的文件有效，CSP 也可能拦；不行就请用户手动保存） |
 | 端口占用 / 双实例冲突 | 显式把 `bridge.port` 设成了固定值 | 改回 `0`（系统分配）；静态服务一直是随机的 |
 | `bridge_timeout` 且面板里显示 `ERR_UNSAFE_PORT` | 系统把桥端口分到了 Chromium 阻止端口（如 6668、6000、10080）；0.4 上曾因系统分配偶然落到 6668 而全部超时 | 2.4.3 起 `bridge.port: 0` 会自动跳过 Chromium 阻止端口并重新挑一个；旧版本或显式固定了端口时请改回 `0` 或换一个端口 |
+| 地址栏 / 标签条显示 `[object Promise]`，`/state` 的 `page.url` 也是它 | 2.4.3 及更早版本 `Guest` 类里同步 `url()` 与异步 `url()` 方法重名，后者覆盖前者，各同步调用点拿到 Promise | 升级到 2.4.4 并刷新面板（只改了客户端半，刷新即可）；升级前不要依赖地址栏与审批弹窗里的站点归属 |
 | 外部 curl 打面板通道返回 403 | 正常：通道要 Host 校验 + 每进程令牌 | 无需处理；令牌只经宿主发现路由下发给面板 |
 | 重新登录 | 重启 DSH 后 cookie 丢失 / 换机器 / 站点主动过期 | 在面板里重新登录一次，本次进程内后续复用 |
 

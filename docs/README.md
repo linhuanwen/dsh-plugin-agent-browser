@@ -118,6 +118,7 @@
 | [release-notes-2.4.1.md](release/release-notes-2.4.1.md) | **2.4.1 发布说明**：DSH 0.4 兼容修复——`engines.dsh` 放宽到 `<0.5.0`、`routing: auto` 兼容 `ctx.tools.getAll()` |
 | [release-notes-2.4.2.md](release/release-notes-2.4.2.md) | **2.4.2 发布说明**：修复 DSH 0.4 下 discovery 空 400 / `bridge_timeout`——`registerDiscovery` 在声明 `connection.authentication` 的注入作用域里调 `admit`，异常 fail-closed |
 | [release-notes-2.4.3.md](release/release-notes-2.4.3.md) | **2.4.3 发布说明**：修复自动桥端口落到 Chromium 阻止端口（如 6668）导致面板 `ERR_UNSAFE_PORT` / `bridge_timeout`——`bridge.port: 0` 自动避开阻止列表，显式端口保持不变 |
+| [release-notes-2.4.4.md](release/release-notes-2.4.4.md) | **2.4.4 发布说明**：修复地址栏 / 标签条 / `/state.page.url` / 审批弹窗站点归属显示 `[object Promise]`——`Guest` 同名 `url()` 覆盖，异步读取改名 `currentUrl()`，同步调用恢复真实地址字符串 |
 | [1.5-final-report.md](release/1.5-final-report.md) | **1.5 线结项报告**：能力矩阵（20 工具/21 错误码/26 配置/521 例）、边界与已知风险（含 R1 帧点击）、证据索引、版本产物表、全线回归结果与下一步建议 |
 | [g3-ptc-prompt.md](release/g3-ptc-prompt.md) / [g3-ptc-result.md](release/g3-ptc-result.md) | G3 PTC 冒烟门的提示词与执行结果 |
 | [profile-install-baseline.txt](release/profile-install-baseline.txt) | 装机事故前的依赖基线快照 |

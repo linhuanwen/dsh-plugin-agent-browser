@@ -9,10 +9,10 @@
 `dsh-plugin-agent-browser` · a DeepSeek Harness desktop plugin · [中文](README.md)
 
 <p>
-  <img alt="version 2.4.3" src="https://img.shields.io/badge/version-2.4.3-2563eb?style=flat-square" />
+  <img alt="version 2.4.4" src="https://img.shields.io/badge/version-2.4.4-2563eb?style=flat-square" />
   <img alt="DSH 0.2.2 - 0.4.0" src="https://img.shields.io/badge/DSH-0.2.2%20~%200.4.0-1d4ed8?style=flat-square" />
   <img alt="20 tools" src="https://img.shields.io/badge/tools-20-0f766e?style=flat-square" />
-  <img alt="645 tests passed" src="https://img.shields.io/badge/tests-645%20passed-16a34a?style=flat-square" />
+  <img alt="650 tests passed" src="https://img.shields.io/badge/tests-650%20passed-16a34a?style=flat-square" />
   <img alt="platform Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-475569?style=flat-square" />
   <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-0284c7?style=flat-square" />
 </p>
@@ -77,7 +77,7 @@ Ask the agent in a conversation to install the tarball from the repo (usually no
 
 ```text
 plugin_manager action: install_bundle
-                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-2.4.3.tgz
+                target: dist/dsh-plugin-agent-browser/dsh-plugin-agent-browser-2.4.4.tgz
 ```
 
 ### 3. Open the panel, then say one sentence
@@ -101,7 +101,7 @@ It walks `browser_open` → `browser_snapshot` → clicking the search box by `r
 | **No fighting challenge walls** | Cloudflare, reCAPTCHA, slider pages stop the agent and hand control to you. When you hand back, it receives a summary of what happened while you were away |
 | **Evidence on disk** | Screenshots stitch the full page by default; downloads land on disk. Both carry size, byte count and sha256, ready to attach to a report |
 | **Failures keep the scene intact** | A failed navigation falls back to the previous page and reports the specific cause (`nav_dns`, `nav_cert`, `nav_blocked`, …). An error page never yields an empty tree pretending to be success |
-| **Engineered underneath** | Dynamic port (automatically avoiding Chromium-blocked ports) plus a per-process token, 21 stable error codes, cancellation, policy seams, 645 unit tests |
+| **Engineered underneath** | Dynamic port (automatically avoiding Chromium-blocked ports) plus a per-process token, 21 stable error codes, cancellation, policy seams, 650 unit tests |
 
 ## When the panel is the right tool
 
@@ -359,7 +359,7 @@ More known issues and remedies are in the [user manual · troubleshooting](dist/
 | [Decision records](docs/decisions/README.md) | 13 short records: transport choice, why not CDP, dynamic port and token, first-touch approval, the hard trigger rules, the mode switch, the three cost ledgers… |
 | [Evidence and acceptance](docs/cases) | 41 records: probe results, the snapshot engine, take-over, packaging, spec audits, five case sets |
 | [Tickets](docs/tickets) | 76 tickets with failure modes and acceptance evidence (index in [`docs/README.md`](docs/README.md)) |
-| [Release notes](docs/release/release-notes-2.4.3.md) | artefacts, behaviour changes, unverified items and rollback per release |
+| [Release notes](docs/release/release-notes-2.4.4.md) | artefacts, behaviour changes, unverified items and rollback per release |
 | [Working log](PROGRESS.md) | development progress, pitfalls, next steps (Chinese) |
 
 ## Repository layout
@@ -378,7 +378,7 @@ screenshots/    run screenshots — case evidence and regression records
 The repository is plain JavaScript with **no build step**; the source is in `plugin/`, the release artefacts in `dist/`.
 
 ```bash
-# unit tests (645 cases across 57 files)
+# unit tests (650 cases across 58 files)
 node --test --test-timeout=60000 plugin/test/*.test.mjs
 
 # build the tarball
