@@ -61,6 +61,31 @@ export function currentTab() {
 
 /** Default port: 0 asks the OS for a free one, so two instances never collide. */
 export const BRIDGE_PORT = 0
+/**
+ * Ports Chromium refuses to fetch from any page (net/base/port_util.cc
+ * `kRestrictedPorts`). The panel lives in an Electron renderer, so a bridge
+ * bound on one of these is unusable even though the socket is fine: the
+ * renderer fails with `net::ERR_UNSAFE_PORT` and every tool call ends in
+ * `bridge_timeout`. Two real DSH 0.4 installs landed on 6668 (alternate IRC),
+ * which is why an OS-picked port (`BRIDGE_PORT === 0`) must skip this set.
+ */
+export const CHROMIUM_BLOCKED_PORTS = Object.freeze([
+  0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79,
+  87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137,
+  139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540,
+  548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049,
+  3659, 4045, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080,
+])
+const BLOCKED_PORT_SET = new Set(CHROMIUM_BLOCKED_PORTS)
+
+/**
+ * Whether `port` is one Chromium blocks as a fetch destination.
+ * @param {number} port - TCP port.
+ * @returns {boolean} true when the renderer would refuse it.
+ */
+export function isChromiumBlockedPort(port) {
+  return BLOCKED_PORT_SET.has(port)
+}
 /** Path prefix, so the server can never be confused with an unrelated 127.0.0.1 service. */
 export const BRIDGE_PREFIX = '/dsh-agent-browser'
 /** Marker that a responder really is this plugin. */
@@ -224,6 +249,18 @@ export class Bridge {
   #modes = new Map()
   #server = null
   #port = BRIDGE_PORT
+  /**
+   * Whether the port was picked by the OS (`BRIDGE_PORT === 0`) rather than
+   * configured. Only OS-picked ports are moved off Chromium's blocked set; a
+   * fixed port is the operator's explicit choice and must not silently change.
+   */
+  #autoPort = true
+  /**
+   * Ports an auto-picked port must not land on (Chromium's blocked set). A test
+   * seam: real runs use `BLOCKED_PORT_SET`.
+   * @type {Set<number>}
+   */
+  #blockedPorts = BLOCKED_PORT_SET
   /** Bearer token every request must carry; minted once per process. */
   #token
   /** Listening origin, filled once the socket is bound (`''` before that). */
@@ -331,6 +368,8 @@ export class Bridge {
   constructor(options = {}) {
     this.#logger = options.logger ?? (() => {})
     this.#port = options.port ?? BRIDGE_PORT
+    this.#autoPort = this.#port === BRIDGE_PORT
+    this.#blockedPorts = options.blockedPorts ?? BLOCKED_PORT_SET
     this.#token = options.token ?? randomBytes(32).toString('base64url')
     this.#sources = options.sources ?? {}
     this.#config = options.config ?? null
@@ -1068,31 +1107,74 @@ export class Bridge {
 
   /** Bind the socket once; the promise is memoized by `start`. */
   async #listen() {
-    const server = createServer((req, res) => {
-      this.#handle(req, res).catch((error) => {
-        send(res, 500, { ok: false, error: String(error?.message ?? error) })
+    /**
+     * One bind attempt on a fresh server. Node cannot re-listen a closed
+     * server, so every retry below builds a new one.
+     * @returns {Promise<import('node:http').Server>} the listening server.
+     */
+    const bindOnce = () => new Promise((resolve, reject) => {
+      const server = createServer((req, res) => {
+        this.#handle(req, res).catch((error) => {
+          send(res, 500, { ok: false, error: String(error?.message ?? error) })
+        })
       })
-    })
-    server.on('error', (error) => {
-      this.#logger(`bridge error: ${error.message}`)
-    })
-    this.#server = server
-    await new Promise((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(this.#port, '127.0.0.1', () => {
-        server.off('error', reject)
-        const address = server.address()
-        if (address !== null && typeof address === 'object') this.#port = address.port
-        this.#origin = `http://127.0.0.1:${this.#port}`
-        this.#logger(`bridge listening on ${this.#origin}${BRIDGE_PREFIX}`)
-        resolve()
+      server.on('error', (error) => {
+        this.#logger(`bridge error: ${error.message}`)
       })
+      this.#server = server
+      const onError = (error) => {
+        server.off('listening', onListening)
+        reject(error)
+      }
+      const onListening = () => {
+        server.off('error', onError)
+        resolve(server)
+      }
+      server.once('error', onError)
+      server.once('listening', onListening)
+      server.listen(this.#port, '127.0.0.1')
     })
+
+    // An OS-picked port can land on Chromium's blocked set (6668 in the real
+    // DSH 0.4 failure) or be taken between the probe and the bind. Only an
+    // automatic port is retried; a configured port is the operator's answer.
+    let attempts = 0
+    for (;;) {
+      if (this.#closed) {
+        throw new AgentBrowserError('bridge_closed', 'the browser panel bridge is shut down')
+      }
+      try {
+        await bindOnce()
+      } catch (error) {
+        if (this.#autoPort && error?.code === 'EADDRINUSE' && attempts < 10) {
+          attempts += 1
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          continue
+        }
+        throw error
+      }
+      const server = this.#server
+      const address = server?.address()
+      if (address !== null && typeof address === 'object') this.#port = address.port
+      if (this.#closed) break
+      if (!this.#autoPort || !this.#blockedPorts.has(this.#port)) break
+      attempts += 1
+      if (attempts > 40) {
+        server?.close()
+        throw new Error(`could not find a Chromium-safe bridge port after ${attempts} attempts`)
+      }
+      this.#logger(`bridge port ${this.#port} is blocked by Chromium; picking another`)
+      await new Promise((resolve) => server.close(resolve))
+      this.#port = BRIDGE_PORT
+    }
+    this.#origin = `http://127.0.0.1:${this.#port}`
+    this.#logger(`bridge listening on ${this.#origin}${BRIDGE_PREFIX}`)
     // A `close()` that raced the first bind cannot see this socket: `#server` was
     // already taken by the shutdown, so the listen would otherwise leak.
     if (this.#closed) {
-      server.closeAllConnections?.()
-      server.close()
+      const server = this.#server
+      server?.closeAllConnections?.()
+      server?.close()
     }
     return this.#port
   }

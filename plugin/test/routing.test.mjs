@@ -18,13 +18,17 @@ const TOOL_NAMES = ['browser_open', 'browser_snapshot']
 
 /**
  * A host stand-in with a prompt registry and a tool inventory.
- * @param {string[]} toolNames - names `ctx.tools.definitions()` reports.
- * @param {{ withPrompt?: boolean }} [options] - drop the prompt service to test the fallback.
+ * @param {string[]} toolNames - names the tool inventory reports.
+ * @param {{ withPrompt?: boolean, inventory?: 'getAll' | 'definitions' }} [options] - inventory API to expose.
  * @returns {{ ctx: object, sections: object[], registered: string[] }} captured state.
  */
 function fakeContext(toolNames, options = {}) {
   const sections = []
   const registered = []
+  const list = () => toolNames.map((name) => ({ name }))
+  const inventory = options.inventory === 'getAll'
+    ? { getAll: list }
+    : options.inventory === 'definitions' ? { definitions: list } : { getAll: list, definitions: list }
   const ctx = {
     logger: { debug() {} },
     get: () => undefined,
@@ -32,7 +36,7 @@ function fakeContext(toolNames, options = {}) {
       callback()
     },
     tools: {
-      definitions: () => toolNames.map((name) => ({ name })),
+      ...inventory,
       register(tool) {
         registered.push(tool.name)
         return () => {}
@@ -115,6 +119,34 @@ test('auto adds the paragraph only when another browser backend is loaded', () =
   const panel = fakeContext([...TOOL_NAMES, 'browser_navigate', 'browser_act'])
   apply(panel.ctx, { routing: 'auto' })
   assert.equal(routingSection(panel.sections).text(), ROUTING_TEXT)
+})
+
+test('a 0.4 host exposing only getAll() still detects a competing backend', () => {
+  // DSH 0.4 dropped ctx.tools.definitions(); the auto rule reads getAll().
+  const alone = fakeContext([...TOOL_NAMES], { inventory: 'getAll' })
+  apply(alone.ctx, { routing: 'auto' })
+  assert.equal(routingSection(alone.sections).text(), '', 'single backend on 0.4 gets no rule')
+
+  const competing = fakeContext([...TOOL_NAMES, 'pilot_navigate'], { inventory: 'getAll' })
+  apply(competing.ctx, { routing: 'auto' })
+  assert.equal(routingSection(competing.sections).text(), ROUTING_TEXT)
+
+  const legacy = fakeContext([...TOOL_NAMES, 'browser_navigate'], { inventory: 'definitions' })
+  apply(legacy.ctx, { routing: 'auto' })
+  assert.equal(routingSection(legacy.sections).text(), ROUTING_TEXT, 'the 0.2/0.3 fallback keeps working')
+})
+
+test('a host without any tool inventory is treated as having no competitor', () => {
+  const sections = []
+  const ctx = {
+    logger: { debug() {} },
+    get: () => undefined,
+    effect(callback) { callback() },
+    tools: { register: () => () => {} },
+    systemPrompt: { section(section) { sections.push(section); return () => {} } },
+  }
+  apply(ctx, { routing: 'auto' })
+  assert.equal(routingSection(sections).text(), '')
 })
 
 test('the shipped default is off: no paragraph even next to another backend', () => {

@@ -10,7 +10,7 @@
 |---|---|
 | 宿主 | **仅 DSH Desktop（Electron）**。面板依赖 Electron `<webview>` 与 `globalThis.dshDesktop.browser` 的浏览器租约，Web 版 profile 没有这两样 |
 | 在 Web 版启用会怎样 | 面板不出现，浏览器工具返回明确的 `unavailable` / `panel_not_open` 类错误（不会静默超时）——**纯读取需求请直接用内置的 `web_fetch`** |
-| DSH 版本 | `engines.dsh: >=0.2.2-rc.3 <0.3.0`（本机实测 `0.2.2-rc.5`） |
+| DSH 版本 | `engines.dsh: >=0.2.2-rc.3 <0.5.0`（`0.2.2-rc.5` 与 `0.4.0-rc.1` 实测） |
 | 操作系统 | Windows / macOS 桌面端均可（面板本身是 Electron webview，不依赖特定系统能力） |
 | 网络 | 通道只监听 `127.0.0.1`；页面访问走面板自己的网络栈（带你的登录态） |
 
@@ -114,7 +114,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | `routing` | `off` \| `auto` \| `on` | `off` | 即时 | 往 Agent 的系统提示词里加一段"什么时候该用本插件"的分流说明。**由人决定开不开**：默认 `off` 什么都不加；`auto` 只在检测到**另一套浏览器工具**（`pilot_*` 或面板版 `browser_navigate` 等）时才加；`on` 总是加。见下文「和别的浏览器工具共存」 |
 | `trigger.mode` | `hard` \| `hint` \| `off` | `hard` | 即时 | 后台联网的规则。`hard` = 往提示词写判定规则，并且当模型对清单内站点调用内置的 `web_fetch` 时**在宿主侧拒绝**（请求不会发出），错误里指明改用 `browser_open`；`hint` = 只写规则不拦；`off` = 1.5.x 行为。见下文「后台联网：什么时候必须开浏览器」 |
 | `trigger.sites` | 字符串数组 | `[]` | 改后重载 | 必须直接开浏览器的站点。空 = 内置 17 条（实测裸 HTTP 拿不到正文的站）；**非空即整表替换**（想删掉某一条就把剩下的全写进来，设置页里可一键填入内置清单再删行）。条目写 `host` 或 `host/path`，裸主机名同时覆盖其子域 |
-| `bridge.port` | 整数 ≥ 0 | `0` | 改后重载 | 面板通道端口；`0` = 系统分配（推荐，双实例不冲突）。一般不需要改 |
+| `bridge.port` | 整数 ≥ 0 | `0` | 改后重载 | 面板通道端口；`0` = 系统分配（推荐，双实例不冲突；自动避开 Chromium 阻止的端口，否则面板 webview 会报 `ERR_UNSAFE_PORT`）。一般不需要改；显式设成被阻止的端口不会被绕过 |
 | `bridge.requestTimeoutMs` | 整数 ≥ 1 | `20000` | 改后重载 | 单条命令的默认超时 |
 | `limits.navigationTimeoutMs` | 整数 ≥ 1 | `45000` | 改后重载 | `browser_open` 等待页面加载的上限 |
 | `limits.snapshotMaxChars` | 整数 ≥ 1 | `8000` | 改后重载 | `browser_snapshot` 默认字符预算（调用时可单独传 `maxChars`，范围 500–30000） |
@@ -418,6 +418,7 @@ plugin_manager action: remove_bundle target: dsh-plugin-agent-browser
 | 下载报 `download_rejected` | 扩展名在黑名单或超过 `downloads.maxBytes` | 确认文件类型；必要时调 `extraBlockedExtensions` / `maxBytes`（改后重载） |
 | 下载拿到的是登录页而不是文件 | 普通 `browser_download` 走 host 侧 `fetch`，**不带页面 Cookie** | 需要登录态的链接：开启 `downloads.pageSession`，在面板里登录该站点后传 `withPageSession: true`（只对同源或站点放行 CORS 的文件有效，CSP 也可能拦；不行就请用户手动保存） |
 | 端口占用 / 双实例冲突 | 显式把 `bridge.port` 设成了固定值 | 改回 `0`（系统分配）；静态服务一直是随机的 |
+| `bridge_timeout` 且面板里显示 `ERR_UNSAFE_PORT` | 系统把桥端口分到了 Chromium 阻止端口（如 6668、6000、10080）；0.4 上曾因系统分配偶然落到 6668 而全部超时 | 2.4.3 起 `bridge.port: 0` 会自动跳过 Chromium 阻止端口并重新挑一个；旧版本或显式固定了端口时请改回 `0` 或换一个端口 |
 | 外部 curl 打面板通道返回 403 | 正常：通道要 Host 校验 + 每进程令牌 | 无需处理；令牌只经宿主发现路由下发给面板 |
 | 重新登录 | 重启 DSH 后 cookie 丢失 / 换机器 / 站点主动过期 | 在面板里重新登录一次，本次进程内后续复用 |
 

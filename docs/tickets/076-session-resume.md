@@ -1,6 +1,6 @@
 # 工单 076：面板重载后回到空白页——目标上报与内存恢复
 
-**状态**：📋 待办（SPEC-006 R1–R6 的 `memory` 部分，批次 M4）· **来源**：用户 m00621「按照现在这个写tickets」· **规格**：[006-handoff-and-resume-spec.md](../spec/006-handoff-and-resume-spec.md) §4.2 / §6.2 / §6.3 / §7
+**状态**：✅ `memory` 部分已实现并发布（2.4.0，2026-12-03，提交 `18aa489`；正式版真机复验通过，见 §5 真机记录；`disk` 模式仍按约定推迟）· **来源**：用户 m00621「按照现在这个写tickets」· **规格**：[006-handoff-and-resume-spec.md](../spec/006-handoff-and-resume-spec.md) §4.2 / §6.2 / §6.3 / §7
 
 ## 1. 缺口
 

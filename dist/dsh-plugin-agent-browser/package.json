@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-agent-browser",
-  "version": "2.4.0",
+  "version": "2.4.3",
   "description": "A real browser panel in the DSH right sidebar that the agent can drive with browser_* tools, and the user can take over at any time.",
   "private": false,
   "license": "MIT",
@@ -43,7 +43,7 @@
     "inject/guards.js"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.3 <0.3.0"
+    "dsh": ">=0.2.2-rc.3 <0.5.0"
   },
   "peerDependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"

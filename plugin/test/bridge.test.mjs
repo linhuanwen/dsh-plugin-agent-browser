@@ -16,7 +16,14 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Bridge, BRIDGE_PREFIX, MAX_BODY_BYTES } from '../bridge.js'
+import { createServer as createNetServer } from 'node:net'
+import {
+  Bridge,
+  BRIDGE_PREFIX,
+  CHROMIUM_BLOCKED_PORTS,
+  MAX_BODY_BYTES,
+  isChromiumBlockedPort,
+} from '../bridge.js'
 
 function silent() {
   return new Bridge({ port: 0, logger: () => {}, timeoutMs: 30_000 })
@@ -615,6 +622,66 @@ test('clear reports every session whose targets were forgotten', async () => {
     const cleared = await postJson(base, auth, '/resume', { clear: true })
     assert.equal(cleared.cleared, 2)
     assert.equal((await postJson(base, auth, '/resume', { clear: true })).cleared, 0)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('Chromium blocked ports cover the port that broke DSH 0.4 (6668)', () => {
+  // Chromium refuses to fetch from these even though Node can bind them; a
+  // panel pointed at one fails with net::ERR_UNSAFE_PORT and all tools time out.
+  assert.equal(isChromiumBlockedPort(6668), true)
+  for (const port of [6000, 6665, 6666, 6667, 6669, 6697, 10080]) {
+    assert.equal(isChromiumBlockedPort(port), true, `port ${port} should be blocked`)
+  }
+  for (const port of [5258, 9001, 4321, 18443]) {
+    assert.equal(isChromiumBlockedPort(port), false, `port ${port} should be allowed`)
+  }
+  assert.ok(Array.isArray(CHROMIUM_BLOCKED_PORTS))
+})
+
+test('an OS-picked bridge port is never on Chromium\'s blocked list', async () => {
+  const bridge = silent()
+  try {
+    await bridge.start()
+    assert.ok(bridge.port > 0)
+    assert.equal(isChromiumBlockedPort(bridge.port), false, `bridge landed on blocked port ${bridge.port}`)
+    assert.equal(bridge.origin, `http://127.0.0.1:${bridge.port}`)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('a blocked auto-picked port is closed and re-picked', async () => {
+  // Deterministic seam: treat the first two picks as blocked and let the third
+  // through, so the retry path is exercised without hoping the OS lands on 6668.
+  const seen = []
+  const blocked = { has: (port) => { seen.push(port); return seen.length <= 2 } }
+  const logs = []
+  const bridge = new Bridge({ port: 0, logger: (line) => logs.push(line), blockedPorts: blocked })
+  try {
+    await bridge.start()
+    assert.equal(seen.length, 3, 'two blocked picks must be retried, then the third accepted')
+    assert.equal(bridge.port, seen[2], 'the final port is the first one not blocked')
+    assert.equal(bridge.origin, `http://127.0.0.1:${bridge.port}`)
+    assert.equal(logs.filter((line) => line.includes('blocked by Chromium')).length, 2)
+  } finally {
+    await bridge.close()
+  }
+})
+
+test('an explicitly configured port is kept even if it is on Chromium\'s list', async () => {
+  // The retry is for OS-picked ports only. A fixed port is the operator's
+  // explicit choice, and silently moving it would break their firewall rules.
+  const listener = createNetServer()
+  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve))
+  const chosen = listener.address().port
+  await new Promise((resolve) => listener.close(resolve))
+
+  const bridge = new Bridge({ port: chosen, logger: () => {}, blockedPorts: new Set([chosen]) })
+  try {
+    await bridge.start()
+    assert.equal(bridge.port, chosen)
   } finally {
     await bridge.close()
   }

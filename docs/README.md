@@ -74,6 +74,7 @@
 
 | 文件 | 讲什么 |
 | --- | --- |
+| [2026-12-29-discovery-400-probe.md](research/2026-12-29-discovery-400-probe.md) | discovery 路由带有效登录凭据返回空 400 的调查：路由已注册、鉴权没问题（401/403/首页 200），异常在 `registerDiscovery` 的 `ctx.get?.('connection')` / `connection.admit(request)` 一段；附已排除项、证据原文与临时 try/catch 抓栈方案 |
 | [2026-11-28-cookie-download-probe.md](research/2026-11-28-cookie-download-probe.md) | 带 Cookie 下载通道探针：同源登录态可读、eval 上限 30,000 字符、跨源需 CORS、CSP 可封路、宿主无 `session.fetch` 暴露；判定 GO（带约束）/ NO-GO（宿主原生） |
 | [2026-11-29-iframe-direct-probe.md](research/2026-11-29-iframe-direct-probe.md) | iframe 直连探针：同源帧为何可以（`contentDocument` 在页面侧可读）、跨域帧为何不行（同源策略 + `<webview>` 只作用主框架 + 宿主只暴露 acquire/release/bind），以及向上游要 `webContents.mainFrame.frames` 探针的建议 |
 | [2026-11-24-browser-automation-competitive-report.md](research/2026-11-24-browser-automation-competitive-report.md) | 5 个同类项目（BrowserSkill / browserpaw / browser-mcp / browser-automation / dsh-browser-cdp）的横评，与我们护城河和短板的对照，P0–P2 建议与两周清单 |
@@ -97,8 +98,8 @@
 | 072 | [072-token-accounting.md](tickets/072-token-accounting.md) | 把「这个插件花了多少 token」按三个口径算给用户看：固定在场 / 调用产出 / 整步参考，搜索接口内部消耗如实标「未统计」 |
 | 073 | [073-site-list-editing.md](tickets/073-site-list-editing.md) | 让「必须开浏览器的站点」在设置页里可改：宿主下发内置 17 条、多行编辑、可一键填入再删改 |
 | 074 | [074-rule-doc-link.md](tickets/074-rule-doc-link.md) | 补上 2.3.0 推迟的「完整判定规则」外链：URL 由宿主下发、缺值不渲染、单测去读文件防 404 |
-| 075 | [075-handoff-digest.md](tickets/075-handoff-digest.md) | 交还摘要从一行快照升级成 digest v2：基线 + 交还 diff、人操作轨迹、默认 600 字符预算（SPEC-006 H1–H8，M1–M3，待办） |
-| 076 | [076-session-resume.md](tickets/076-session-resume.md) | 面板重挂后回到原页：`POST /target` 上报、`GET /resume` 载回活动标签、pending 惰性标签、`mode=memory`（SPEC-006 R1–R6，M4，待办） |
+| 075 | [075-handoff-digest.md](tickets/075-handoff-digest.md) | 交还摘要从一行快照升级成 digest v2：基线 + 交还 diff、人操作轨迹、默认 600 字符预算（SPEC-006 H1–H8，M1–M3，✅ 2.4.0 已发布） |
+| 076 | [076-session-resume.md](tickets/076-session-resume.md) | 面板重挂后回到原页：`POST /target` 上报、`GET /resume` 载回活动标签、pending 惰性标签、`mode=memory`（SPEC-006 R1–R6，M4，✅ 2.4.0 已发布，`disk` 模式推迟） |
 
 ## release/ —— 上线与发布
 
@@ -114,6 +115,9 @@
 | [release-notes-2.3.md](release/release-notes-2.3.md) | **2.3.0 发布说明**：站点清单改成设置页里的多行编辑，内置 17 条可查看、可一键填入再删改 |
 | [release-notes-2.3.1.md](release/release-notes-2.3.1.md) | **2.3.1 发布说明**：设置页补上「完整判定规则」外链（URL 由宿主下发，缺值不渲染） |
 | [release-notes-2.4.0.md](release/release-notes-2.4.0.md) | **2.4.0 发布说明**：交接摘要 v2（差异/人类动作/600 字符预算/基线降级）与面板内存恢复（`/target`、`/resume`、pending 标签、恢复标记、设置页），含真机验收、已知限制与回滚 |
+| [release-notes-2.4.1.md](release/release-notes-2.4.1.md) | **2.4.1 发布说明**：DSH 0.4 兼容修复——`engines.dsh` 放宽到 `<0.5.0`、`routing: auto` 兼容 `ctx.tools.getAll()` |
+| [release-notes-2.4.2.md](release/release-notes-2.4.2.md) | **2.4.2 发布说明**：修复 DSH 0.4 下 discovery 空 400 / `bridge_timeout`——`registerDiscovery` 在声明 `connection.authentication` 的注入作用域里调 `admit`，异常 fail-closed |
+| [release-notes-2.4.3.md](release/release-notes-2.4.3.md) | **2.4.3 发布说明**：修复自动桥端口落到 Chromium 阻止端口（如 6668）导致面板 `ERR_UNSAFE_PORT` / `bridge_timeout`——`bridge.port: 0` 自动避开阻止列表，显式端口保持不变 |
 | [1.5-final-report.md](release/1.5-final-report.md) | **1.5 线结项报告**：能力矩阵（20 工具/21 错误码/26 配置/521 例）、边界与已知风险（含 R1 帧点击）、证据索引、版本产物表、全线回归结果与下一步建议 |
 | [g3-ptc-prompt.md](release/g3-ptc-prompt.md) / [g3-ptc-result.md](release/g3-ptc-result.md) | G3 PTC 冒烟门的提示词与执行结果 |
 | [profile-install-baseline.txt](release/profile-install-baseline.txt) | 装机事故前的依赖基线快照 |

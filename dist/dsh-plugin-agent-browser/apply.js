@@ -25,7 +25,7 @@ import { createTools, feedbackSource, guardsSource, pageDownloadSource, snapshot
 import { createUsageMeter } from './usage.js'
 
 /** Bumped whenever the host half changes, so a reload can be told apart from a cache. */
-export const HOST_REV = 45
+export const HOST_REV = 47
 
 /**
  * Fields the settings page may edit, and whether saving one reloads the plugin.
@@ -399,6 +399,40 @@ function createClaim(ctx, wanted, log) {
 function registerDiscovery(ctx, bridge, log) {
   const usable = (server) => server !== undefined && server !== null && typeof server.register === 'function'
 
+  // DSH 0.4's `connection.admit` verifies the browser login through
+  // `connection.authentication`. Cordis resolves a service property through
+  // the context it was read from, so calling `admit` on a connection read from
+  // this plugin's own context throws `cannot get property
+  // "connection:authentication" without inject`; the host's fallback then
+  // turns that into an empty 400 (see docs/research/2026-12-29-discovery-400-probe.md).
+  // Reading the connection from a scope that declares both services is the
+  // official pattern (dshmarket does the same). Older hosts have no
+  // `connection.authentication` registry; there the scope stays cold and the
+  // per-request fallback below reads the connection from this context and
+  // uses the legacy `requestRejection`.
+  let gateCtx
+  let gateScope = null
+  if (typeof ctx.inject === 'function') {
+    try {
+      gateScope = ctx.inject(['connection', 'connection.authentication'], (loginCtx) => {
+        gateCtx = loginCtx
+        return () => { if (gateCtx === loginCtx) gateCtx = undefined }
+      })
+    } catch (error) {
+      log(`could not declare the connection authentication dependency: ${String(error?.message ?? error)}`)
+    }
+  }
+  const disposeGate = () => {
+    const scope = gateScope
+    gateScope = null
+    gateCtx = undefined
+    if (scope === null || scope === undefined || typeof scope.dispose !== 'function') return
+    try {
+      const pending = scope.dispose()
+      if (pending !== null && typeof pending === 'object' && typeof pending.catch === 'function') pending.catch(() => {})
+    } catch {}
+  }
+
   const install = (webServer) => webServer.register({
     kind: 'exact',
     path: DISCOVERY_PATH,
@@ -419,17 +453,56 @@ function registerDiscovery(ctx, bridge, log) {
       }
       // Resolved per request: the connection service may register after this
       // plugin is applied, and a cached `null` would answer 503 forever.
-      const connection = ctx.get?.('connection')
-      const admit = typeof connection?.admit === 'function' ? (candidate) => connection.admit(candidate) : null
-      if (admit === null) {
+      let connection
+      try {
+        connection = (gateCtx ?? ctx).get?.('connection')
+      } catch (error) {
+        log(`discovery could not read the connection service: ${String(error?.message ?? error)}`)
+        connection = undefined
+      }
+      if (connection === undefined || connection === null) {
         reply(503, { ok: false, error: { code: 'discovery_unavailable' } })
         return
       }
-      const admission = admit(request)
-      if (admission !== null && typeof admission === 'object' && 'rejection' in admission) {
+      let rejection
+      try {
+        if (typeof connection.admit === 'function') {
+          // DSH 0.2.3+: the fence plus the registered credential providers.
+          // `admit` expects the host's admission facts: the raw Node request
+          // has a path-only `url`, so hand it an absolute one.
+          const answer = connection.admit(admissionFacts(request))
+          if (answer !== null && typeof answer === 'object') {
+            if (typeof answer.rejection === 'number') rejection = answer.rejection
+            // Anything else is the host's admitted shape (`{ peer }`), the
+            // same convention the host's own `webserver/authorize` uses.
+          } else {
+            // `undefined` (and non-objects) are not a pass: fail closed rather
+            // than treating a broken admission answer as a login.
+            rejection = 403
+          }
+        } else if (typeof connection.requestRejection === 'function') {
+          // Legacy hosts: a status number means refused, `undefined` means
+          // admitted. No authentication registry is involved, so this works
+          // on this plugin's own context too.
+          const status = connection.requestRejection(request)
+          if (typeof status === 'number') rejection = status
+        } else {
+          reply(503, { ok: false, error: { code: 'discovery_unavailable' } })
+          return
+        }
+      } catch (error) {
+        // A gate that throws has not admitted anything. Failing open here
+        // would hand the bridge token to an unverified caller.
+        log(`discovery admission failed: ${String(error?.message ?? error)}`)
+        rejection = 403
+      }
+      if (rejection !== undefined) {
         // 401 = no valid session cookie; 403 = the Host/Origin fence refused.
         // No `WWW-Authenticate`: that would pop a browser credentials dialog.
-        reply(admission.rejection, { ok: false, error: { code: admission.rejection === 401 ? 'unauthorized' : 'forbidden' } })
+        reply(rejection, {
+          ok: false,
+          error: { code: rejection === 401 ? 'unauthorized' : rejection === 503 ? 'discovery_unavailable' : 'forbidden' },
+        })
         return
       }
       reply(200, {
@@ -442,9 +515,15 @@ function registerDiscovery(ctx, bridge, log) {
       })
     },
   })
+  const withGate = (disposeRoute) => () => {
+    try {
+      disposeRoute?.()
+    } catch {}
+    disposeGate()
+  }
 
   const webServer = ctx.get?.('webServer')
-  if (usable(webServer)) return install(webServer)
+  if (usable(webServer)) return withGate(install(webServer))
 
   // Cordis has no optional injection, and at boot (or right after a profile
   // reload) this plugin can be applied *before* the web server registers.
@@ -467,17 +546,40 @@ function registerDiscovery(ctx, bridge, log) {
       })
     } catch (error) {
       log(`could not wait for the webServer service: ${String(error?.message ?? error)}`)
+      disposeGate()
       return () => {}
     }
     return () => {
       try {
         pending?.dispose?.()
       } catch {}
+      disposeGate()
     }
   }
 
   log('no webServer service and no ctx.inject: the panel cannot learn the bridge address')
+  disposeGate()
   return () => {}
+}
+
+/**
+ * The request facts `connection.admit` reads: headers, socket, and an absolute
+ * `url` (a Node `IncomingMessage` only carries the path). Kept in step with the
+ * host's own `webserver/authorize` path and dshmarket's `admissionFacts`.
+ * @param {import('node:http').IncomingMessage | object} request - host request.
+ * @returns {{ method: string, headers: object, socket: object | undefined, url: string }} admission facts.
+ */
+function admissionFacts(request) {
+  const headers = request?.headers ?? {}
+  const host = headers.host ?? 'localhost'
+  const scheme = request?.socket?.encrypted === true ? 'https' : 'http'
+  let url
+  try {
+    url = new URL(request?.url ?? '/', `${scheme}://${host}`).href
+  } catch {
+    url = `${scheme}://localhost/`
+  }
+  return { method: request?.method ?? 'GET', headers, socket: request?.socket, url }
 }
 
 /** Name and slot of the one prompt section this plugin contributes. */
@@ -510,8 +612,9 @@ const OTHER_BROWSER_TOOLS = new Set(['browser_navigate', 'browser_act', 'browser
 /**
  * Which other browser tool sets are loaded right now?
  *
- * `ctx.tools.definitions()` sees every registration, including ones that arrive
- * after this plugin, so the check runs per assembly rather than once at apply.
+ * `ctx.tools.getAll()` (the 0.4 API; 0.2/0.3 exposed `definitions()`) sees
+ * every registration, including ones that arrive after this plugin, so the
+ * check runs per assembly rather than once at apply.
  * Returning the names (not a boolean) puts the evidence on `/health`: "the
  * paragraph is on" and "because `pilot_navigate` is here" are different facts,
  * and only the second one explains a profile that ignored the rule.
@@ -521,7 +624,10 @@ const OTHER_BROWSER_TOOLS = new Set(['browser_navigate', 'browser_act', 'browser
 function listOtherBrowser(ctx) {
   const found = []
   try {
-    const definitions = ctx?.tools?.definitions?.()
+    const tools = ctx?.tools
+    const definitions = typeof tools?.getAll === 'function'
+      ? tools.getAll()
+      : typeof tools?.definitions === 'function' ? tools.definitions() : undefined
     if (!Array.isArray(definitions)) return found
     for (const definition of definitions) {
       const name = definition?.name

@@ -198,6 +198,151 @@ test('discovery waits for the web server and resolves the connection per request
   assert.equal(effects.length, 1, 'the route disposer is owned by the injected scope')
 })
 
+/**
+ * A host stand-in for the discovery route alone, so the admission matrix can be
+ * tested without the tool surface. `gate` decides whether the Cordis
+ * `connection` + `connection.authentication` injection fires, and `connection`
+ * is the service returned by `get('connection')` on a context.
+ */
+function discoveryFixture({ gate = 'ready', connection, legacy = null } = {}) {
+  const order = []
+  const { ctx } = capturingContext(order)
+  const waits = []
+  const gateDisposals = []
+  if (gate !== 'missing') {
+    ctx.inject = (deps, callback) => {
+      waits.push({ deps, callback })
+      if (deps.includes('connection') && deps.includes('connection.authentication')) {
+        if (gate === 'ready') {
+          // The real host's login context resolves `connection` through the
+          // declared registry; emulate the ownership check by exposing the
+          // working service only through this scope.
+          const loginCtx = { get: (name) => (name === 'connection' ? connection : undefined) }
+          callback(loginCtx)
+        }
+        return { dispose() { gateDisposals.push('gate') } }
+      }
+      return { dispose() {} }
+    }
+  }
+  ctx.get = (name) => {
+    if (name === 'connection') {
+      if (legacy !== null) return legacy
+      // Reading the DSH 0.4 connection from this plugin's own context throws
+      // in Cordis; returning undefined emulates the unreadable state.
+      return undefined
+    }
+    return undefined
+  }
+  let route = null
+  const server = {
+    register(spec) {
+      route = spec
+      return () => order.push('route:dispose')
+    },
+  }
+  if (gate !== 'missing') {
+    ctx.inject = ((inject) => (deps, callback) => {
+      if (deps.includes('webServer')) {
+        waits.push({ deps, callback })
+        const scope = { get: () => server, effect: (cb) => cb() }
+        callback(scope)
+        return { dispose() {} }
+      }
+      return inject(deps, callback)
+    })(ctx.inject)
+  }
+  applyAgentBrowser(ctx, {}, { Bridge: fakeBridge(order), StaticSites: fakeSites(order), createTools: fakeTools, logger })
+  const replies = []
+  const request = {
+    method: 'GET',
+    url: '/agent-browser/discovery?x=1',
+    headers: { host: '127.0.0.1:5258', cookie: 'dsh-auth=abc' },
+    socket: { encrypted: false },
+  }
+  const response = () => ({
+    status: 0,
+    writeHead(status) { this.status = status },
+    end(body) { replies.push({ status: this.status, body: String(body ?? '') }) },
+  })
+  return { route, request, replies, fire: () => route.handler(request, response()), waits, gateDisposals, order }
+}
+
+test('discovery admits through the injected connection scope on DSH 0.4', () => {
+  // Regression (2026-12-29): `admit` reads `connection.authentication`, which
+  // Cordis only allows from a context that declared it. A connection read from
+  // the plugin's own context made the call throw and the host answered an empty
+  // 400 on every discovery request, so the panel never learned the bridge port.
+  const seen = []
+  const connection = {
+    admit(facts) {
+      seen.push(facts)
+      return { peer: 'p1' }
+    },
+  }
+  const fixture = discoveryFixture({ connection })
+  assert.ok(fixture.route, 'route registered')
+  fixture.fire()
+  assert.equal(fixture.replies.at(-1).status, 200)
+  assert.match(fixture.replies.at(-1).body, /"mark":"dsh-plugin-agent-browser\/1"/)
+  assert.equal(seen.length, 1, 'admit ran exactly once')
+  assert.equal(seen[0].url, 'http://127.0.0.1:5258/agent-browser/discovery?x=1', 'path-only url is made absolute')
+  assert.equal(seen[0].method, 'GET')
+  assert.equal(seen[0].headers.cookie, 'dsh-auth=abc')
+  assert.equal(seen[0].socket.encrypted, false, 'the raw socket is passed through')
+})
+
+test('discovery maps admission rejections and fails closed when admit throws', () => {
+  const fixture = discoveryFixture({
+    connection: {
+      admit() {
+        throw new Error('cannot get property "connection:authentication" without inject')
+      },
+    },
+  })
+  fixture.fire()
+  assert.equal(fixture.replies.at(-1).status, 403, 'a throwing gate must refuse, not crash into 400')
+  assert.match(fixture.replies.at(-1).body, /"code":"forbidden"/)
+
+  for (const [rejection, code, status] of [[401, 'unauthorized', 401], [403, 'forbidden', 403], [503, 'discovery_unavailable', 503]]) {
+    const current = discoveryFixture({ connection: { admit: () => ({ rejection }) } })
+    current.fire()
+    assert.equal(current.replies.at(-1).status, status)
+    assert.match(current.replies.at(-1).body, new RegExp(`"code":"${code}"`))
+  }
+
+  const shapeless = discoveryFixture({ connection: { admit: () => undefined } })
+  shapeless.fire()
+  assert.equal(shapeless.replies.at(-1).status, 403, 'an undefined admission answer is not a pass')
+})
+
+test('discovery keeps working with a legacy requestRejection host', () => {
+  // Before DSH 0.2.3 there is no authentication registry and no gate scope
+  // fires; the connection is read from the plugin's own context and the legacy
+  // `requestRejection` returns a status number or undefined.
+  const calls = []
+  const legacy = {
+    requestRejection(request) {
+      calls.push(request)
+      return calls.length === 1 ? undefined : 401
+    },
+  }
+  const fixture = discoveryFixture({ gate: 'cold', legacy })
+  fixture.fire()
+  assert.equal(fixture.replies.at(-1).status, 200)
+  assert.equal(calls.length, 1)
+  fixture.fire()
+  assert.equal(fixture.replies.at(-1).status, 401)
+  assert.match(fixture.replies.at(-1).body, /"code":"unauthorized"/)
+})
+
+test('discovery still answers 503 with neither connection service nor gate', () => {
+  const fixture = discoveryFixture({ gate: 'cold', legacy: null })
+  fixture.fire()
+  assert.equal(fixture.replies.at(-1).status, 503)
+  assert.match(fixture.replies.at(-1).body, /"code":"discovery_unavailable"/)
+})
+
 test('a tool name owned by another plugin is reported instead of killing the half', () => {
   // Two browser plugins in one profile claim the same `browser_*` names and this
   // host throws on the duplicate registration. That used to abort the effect, so
